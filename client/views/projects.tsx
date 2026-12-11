@@ -50,6 +50,8 @@ export function ProjectExplorerCard({ theme, locale, compact, scopeFilter }: Car
   const detailQuery = useProjectDetail(selectedProject ?? "", range, origin, custom, agent, selectedProject !== null);
 
   const projects = projectsQuery.data?.projects ?? [];
+  const allSessions = detailQuery.data?.sessions ?? [];
+  const filteredSessions = useMemoSessions(allSessions, sessionSearch, sessionSort);
 
   const filteredProjects = useMemo(() => {
     const query = projectSearch.trim().toLowerCase();
@@ -69,8 +71,6 @@ export function ProjectExplorerCard({ theme, locale, compact, scopeFilter }: Car
 
   if (selectedProject !== null) {
     const summary = detailQuery.data?.summary ?? projects.find((item) => item.project === selectedProject) ?? null;
-    const allSessions = detailQuery.data?.sessions ?? [];
-    const filteredSessions = useMemoSessions(allSessions, sessionSearch, sessionSort);
     const totalPages = Math.max(1, Math.ceil(filteredSessions.length / SESSION_PAGE_SIZE));
     const currentPage = Math.min(sessionPage, totalPages - 1);
     const visibleSessions = filteredSessions.slice(currentPage * SESSION_PAGE_SIZE, (currentPage + 1) * SESSION_PAGE_SIZE);
