@@ -121,10 +121,17 @@ async function checkPaseoTitlesAndCacheRate(): Promise<void> {
       }),
     );
 
-    const titles = await loadPaseoTitles(root);
+    const codexIndex = join(root, "codex-session-index.jsonl");
+    await writeFile(
+      codexIndex,
+      `${JSON.stringify({ id: "s-current", thread_name: "Codex Index Title", updated_at: "2026-12-10T09:00:00.000Z" })}\n`,
+    );
+
+    const titles = await loadPaseoTitles(root, codexIndex);
     assert.equal(titles.get("agy", "agy-sess-1"), "Paseo Agy Title");
     assert.equal(titles.get("claude", "claude-prev-1"), "Paseo Agy Title");
     assert.equal(titles.get("claude", "s-legacy"), "Paseo Claude Title");
+    assert.equal(titles.get("codex", "s-current"), "Codex Index Title");
 
     const localAndRemoteState: ScanState = {
       ...state,

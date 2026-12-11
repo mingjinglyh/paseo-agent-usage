@@ -1,4 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { resolvePaseoHome } from "./state";
 
@@ -100,23 +101,62 @@ interface TitleEntry {
 
 function putEntry(map: Map<string, TitleEntry>, key: string, title: string, ts: number, priority: number): void {
   const prev = map.get(key);
-  if (!prev || ts > prev.ts || (ts === prev.ts && priority >= prev.priority)) {
+  if (!prev || priority > prev.priority || (priority === prev.priority && ts >= prev.ts)) {
     map.set(key, { title, ts, priority });
+  }
+}
+
+function defaultCodexIndexPath(env: NodeJS.ProcessEnv = process.env): string {
+  const codexHome = env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+  return join(codexHome, "session_index.jsonl");
+}
+
+async function loadCodexIndexTitles(indexPath: string, byHarnessSid: Map<string, TitleEntry>): Promise<void> {
+  let raw: string;
+  try {
+    raw = await readFile(indexPath, "utf8");
+  } catch {
+    return;
+  }
+  for (const line of raw.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let parsed: { id?: unknown; thread_name?: unknown; updated_at?: unknown };
+    try {
+      parsed = JSON.parse(trimmed) as { id?: unknown; thread_name?: unknown; updated_at?: unknown };
+    } catch {
+      continue;
+    }
+    const sid = typeof parsed.id === "string" ? parsed.id.trim() : "";
+    const title = cleanTitle(parsed.thread_name);
+    if (!sid || !title) continue;
+    const ts = typeof parsed.updated_at === "string" ? Date.parse(parsed.updated_at) : 0;
+    // Lower priority than Paseo's own agent title (priority = -1) so Paseo renames always win.
+    putEntry(byHarnessSid, `codex\u0001${sid}`, title, Number.isFinite(ts) ? ts : 0, -1);
   }
 }
 
 export async function loadPaseoTitles(
   agentsDir = join(resolvePaseoHome(), "agents"),
+  codexIndexPath = defaultCodexIndexPath(),
 ): Promise<PaseoTitleIndex> {
+  const byHarnessSid = new Map<string, TitleEntry>();
+  const bySid = new Map<string, TitleEntry>();
+
+  await loadCodexIndexTitles(codexIndexPath, byHarnessSid);
+
   let workspaceEntries;
   try {
     workspaceEntries = await readdir(agentsDir, { withFileTypes: true });
   } catch {
-    return EMPTY_INDEX;
+    return byHarnessSid.size > 0
+      ? {
+          get(harness: string, sid: string): string | undefined {
+            return byHarnessSid.get(`${harness}\u0001${sid}`)?.title;
+          },
+        }
+      : EMPTY_INDEX;
   }
-
-  const byHarnessSid = new Map<string, TitleEntry>();
-  const bySid = new Map<string, TitleEntry>();
 
   const files: string[] = [];
   for (const entry of workspaceEntries) {
