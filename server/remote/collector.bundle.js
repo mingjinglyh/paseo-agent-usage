@@ -5,9 +5,10 @@ var import_node_os7 = require("os");
 var import_node_path9 = require("path");
 
 // server/scan/scanner.ts
-var import_promises4 = require("fs/promises");
+var import_promises5 = require("fs/promises");
 
 // server/scan/claude.ts
+var import_promises3 = require("fs/promises");
 var import_node_os = require("os");
 var import_node_path3 = require("path");
 
@@ -171,7 +172,7 @@ function applySession(sessions, harness, sid, delta) {
   }
   if (entry.cost <= 0 && entry.bt) delete entry.bt;
   if (delta.p) entry.p = delta.p;
-  if (delta.title && !entry.title) entry.title = delta.title;
+  if (delta.title && (delta.titleOverride || !entry.title)) entry.title = delta.title;
   if (typeof delta.t === "number" && Number.isFinite(delta.t)) {
     if (entry.s === 0 || delta.t < entry.s) entry.s = delta.t;
     if (delta.t > entry.e) entry.e = delta.t;
@@ -623,6 +624,63 @@ async function saveState(dir, state) {
 }
 
 // server/scan/claude.ts
+var TAIL_TITLE_BYTES = 256 * 1024;
+function parseClaudeTitleLine(line, allowAgentName) {
+  if (!line.includes('"custom-title"') && (!allowAgentName || !line.includes('"agent-name"'))) return null;
+  try {
+    const entry = JSON.parse(line);
+    const sid = typeof (entry == null ? void 0 : entry.sessionId) === "string" ? entry.sessionId : "";
+    if ((entry == null ? void 0 : entry.type) === "custom-title" && typeof entry.customTitle === "string") {
+      const title = clipTitle(entry.customTitle);
+      if (title) return { title, isCustom: true, sid };
+    }
+    if (allowAgentName && (entry == null ? void 0 : entry.type) === "agent-name" && typeof entry.agentName === "string") {
+      const title = clipTitle(entry.agentName);
+      if (title) return { title, isCustom: false, sid };
+    }
+  } catch {
+  }
+  return null;
+}
+async function readTailCustomTitle(path, size, allowAgentName) {
+  if (size <= 0) return null;
+  const start = Math.max(0, size - TAIL_TITLE_BYTES);
+  const length = size - start;
+  let handle;
+  try {
+    handle = await (0, import_promises3.open)(path, "r");
+    const buffer = Buffer.allocUnsafe(length);
+    let offset = 0;
+    while (offset < length) {
+      const { bytesRead } = await handle.read(buffer, offset, length - offset, start + offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    const text = buffer.subarray(0, offset).toString("utf8");
+    const lines = text.split("\n");
+    const firstIndex = start > 0 ? 1 : 0;
+    let bestCustom = "";
+    let bestAgentName = "";
+    let bestSid = "";
+    for (let i = firstIndex; i < lines.length; i += 1) {
+      const parsed = parseClaudeTitleLine(lines[i] ?? "", allowAgentName);
+      if (!parsed) continue;
+      if (parsed.isCustom) {
+        bestCustom = parsed.title;
+        if (parsed.sid) bestSid = parsed.sid;
+      } else {
+        bestAgentName = parsed.title;
+        if (parsed.sid && !bestCustom) bestSid = parsed.sid;
+      }
+    }
+    const title = bestCustom || bestAgentName;
+    return title ? { title, sid: bestSid } : null;
+  } catch {
+    return null;
+  } finally {
+    await (handle == null ? void 0 : handle.close());
+  }
+}
 var CLAUDE = "claude";
 function claudeRoots(env = process.env) {
   var _a;
@@ -636,11 +694,29 @@ async function scanClaudeFile(state, path) {
   const fileBuckets = (previousState == null ? void 0 : previousState.buckets) ? { ...previousState.buckets } : {};
   const fileSessions = (previousState == null ? void 0 : previousState.sessions) ? { ...previousState.sessions } : {};
   let sessionTitle = (previousState == null ? void 0 : previousState.sessionTitle) ?? "";
+  let customTitle = (previousState == null ? void 0 : previousState.customTitle) ?? "";
+  let sawCustomTitle = false;
+  let sawAgentNameTitle = "";
+  let titleSid = "";
+  const isSubagent = /[\\/]subagents[\\/]/i.test(path);
   if (previousState == null ? void 0 : previousState.recent) {
     for (const contribution of previousState.recent) recent.set(contribution.id, contribution);
   }
   const result = await forEachNewLine(path, (previousState == null ? void 0 : previousState.offset) ?? 0, (line) => {
     var _a, _b;
+    const parsedTitle = parseClaudeTitleLine(line, !isSubagent);
+    if (parsedTitle) {
+      if (parsedTitle.isCustom) {
+        customTitle = parsedTitle.title;
+        sessionTitle = parsedTitle.title;
+        sawCustomTitle = true;
+        if (parsedTitle.sid) titleSid = parsedTitle.sid;
+      } else if (!customTitle && !sawCustomTitle) {
+        sawAgentNameTitle = parsedTitle.title;
+        if (parsedTitle.sid && !titleSid) titleSid = parsedTitle.sid;
+      }
+      return;
+    }
     if (!line.includes('"sessionId"')) return;
     if (line.includes('"type":"user"')) {
       try {
@@ -726,7 +802,8 @@ async function scanClaudeFile(state, path) {
       cw: contribution.cw,
       rz: contribution.rz,
       model: contribution.m,
-      title: sessionTitle || void 0
+      title: customTitle || sessionTitle || void 0,
+      titleOverride: Boolean(customTitle)
     });
     recordCall(
       state,
@@ -750,10 +827,40 @@ async function scanClaudeFile(state, path) {
     );
   });
   if (!result) return;
+  if (!sawCustomTitle && sawAgentNameTitle) {
+    customTitle = sawAgentNameTitle;
+    sessionTitle = sawAgentNameTitle;
+    sawCustomTitle = true;
+  }
+  if (!(previousState == null ? void 0 : previousState.customTitleChecked) && !sawCustomTitle) {
+    const tailTitle = await readTailCustomTitle(path, result.size, !isSubagent);
+    if (tailTitle) {
+      customTitle = tailTitle.title;
+      sessionTitle = tailTitle.title;
+      sawCustomTitle = true;
+      if (tailTitle.sid) titleSid = tailTitle.sid;
+    }
+  }
+  if (sawCustomTitle && customTitle) {
+    const sids = /* @__PURE__ */ new Set();
+    for (const key of Object.keys(fileSessions)) {
+      if (key.startsWith(`${CLAUDE}`)) sids.add(key.slice(CLAUDE.length + 1));
+    }
+    if (titleSid) sids.add(titleSid);
+    if (sids.size === 0 && !isSubagent) {
+      const stem = (0, import_node_path3.basename)(path, ".jsonl");
+      if (stem) sids.add(stem);
+    }
+    for (const sid of sids) {
+      applySession(state.sessions, CLAUDE, sid, { r: 0, title: customTitle, titleOverride: true });
+      applySession(fileSessions, CLAUDE, sid, { r: 0, title: customTitle, titleOverride: true });
+    }
+  }
   const ledgerFrom0 = !previousState || previousState.offset === 0 || Boolean(previousState.ledgerFrom0);
-  const fileState = { offset: result.offset, size: result.size, mtimeMs: result.mtimeMs };
+  const fileState = { offset: result.offset, size: result.size, mtimeMs: result.mtimeMs, customTitleChecked: true };
   if (ledgerFrom0) fileState.ledgerFrom0 = true;
   if (sessionTitle) fileState.sessionTitle = sessionTitle;
+  if (customTitle) fileState.customTitle = customTitle;
   if (recent.size > 0) fileState.recent = [...recent.values()].slice(-96);
   if (Object.keys(fileBuckets).length > 0) fileState.buckets = fileBuckets;
   if (Object.keys(fileSessions).length > 0) fileState.sessions = fileSessions;
@@ -1544,7 +1651,7 @@ async function scanPiFile(state, path) {
 }
 
 // server/scan/agy.ts
-var import_promises3 = require("fs/promises");
+var import_promises4 = require("fs/promises");
 var import_node_os6 = require("os");
 var import_node_path8 = require("path");
 var import_node_timers = require("timers");
@@ -1697,7 +1804,7 @@ function isUnsupportedDatabase(error) {
 async function scanAgy(state, shouldStop, root = (0, import_node_path8.join)((0, import_node_os6.homedir)(), ".gemini", "antigravity-cli"), options) {
   var _a, _b, _c;
   const directory = (0, import_node_path8.join)(root, "conversations");
-  const entries = await (0, import_promises3.readdir)(directory, { withFileTypes: true }).catch((error) => {
+  const entries = await (0, import_promises4.readdir)(directory, { withFileTypes: true }).catch((error) => {
     if (error.code !== "ENOENT") throw error;
     return null;
   });
@@ -1741,7 +1848,7 @@ async function scanAgy(state, shouldStop, root = (0, import_node_path8.join)((0,
     try {
       parsed = readConversation(sqlite, file, sid, project, replayed);
     } catch (error) {
-      const present = await (0, import_promises3.stat)(file).then(() => true, (failure) => failure.code !== "ENOENT");
+      const present = await (0, import_promises4.stat)(file).then(() => true, (failure) => failure.code !== "ENOENT");
       if (!present) continue;
       if (!isUnsupportedDatabase(error)) throw error;
       presentOnDisk.add(sid);
@@ -1885,7 +1992,7 @@ async function reconcileTrackedFiles(state, piFiles, reappearingCandidates = [])
       continue;
     }
     try {
-      const info = await (0, import_promises4.stat)(path);
+      const info = await (0, import_promises5.stat)(path);
       if (file.offset > 0 && info.isFile() && info.size < file.offset) {
         const hasCompleteLedger = Boolean(file.ledgerFrom0);
         if (hasCompleteLedger && !piFiles.has(path)) {

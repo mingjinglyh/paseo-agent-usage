@@ -140,8 +140,9 @@ export interface SessionDelta {
   p?: string;
   /** Model ID for this call; tracked compactly for report-time cost estimation. */
   model?: string;
-  /** Human label; only the first non-empty value wins so later calls keep it. */
+  /** Human label; only the first non-empty value wins unless `titleOverride` is set. */
   title?: string;
+  titleOverride?: boolean;
 }
 
 function applyModelTuple(
@@ -208,7 +209,7 @@ export function applySession(sessions: Record<string, SessionEntry>, harness: st
   }
   if (entry.cost <= 0 && entry.bt) delete entry.bt;
   if (delta.p) entry.p = delta.p;
-  if (delta.title && !entry.title) entry.title = delta.title;
+  if (delta.title && (delta.titleOverride || !entry.title)) entry.title = delta.title;
   if (typeof delta.t === "number" && Number.isFinite(delta.t)) {
     if (entry.s === 0 || delta.t < entry.s) entry.s = delta.t;
     if (delta.t > entry.e) entry.e = delta.t;
@@ -222,8 +223,11 @@ export interface FileState {
   project?: string;
   model?: string;
   session?: string;
-  /** First user message captured for the session label (claude/codex/pi). */
+  /** First user message or custom title captured for the session label (claude/codex/pi). */
   sessionTitle?: string;
+  /** Explicit Claude `custom-title` / `agent-name` that overrides the first user message. */
+  customTitle?: string;
+  customTitleChecked?: boolean;
   /** Codex fork bookkeeping: a forked rollout's baseline/replay part is not usage. */
   codexFork?: CodexForkState;
   /** Last seen Codex cumulative totals: [input, cached, cacheWrite, output, reasoning, total]. */

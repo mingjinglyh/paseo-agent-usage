@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildAgentReport, buildReport } from "../server/report";
+import { scanClaudeFile } from "../server/scan/claude";
 import { loadPaseoTitles } from "../server/scan/paseo-titles";
 import type { ScanState, UsageBucket } from "../server/scan/state";
 import { STATE_VERSION } from "../server/scan/state";
@@ -153,6 +154,66 @@ async function checkPaseoTitlesAndCacheRate(): Promise<void> {
     assert.equal(machineFiltered?.title, "", "system-reminder titles must be suppressed");
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+
+  const claudeRoot = await mkdtemp(join(tmpdir(), "agent-usage-claude-title-"));
+  try {
+    const claudeFile = join(claudeRoot, "sess-custom.jsonl");
+    const tsIso = new Date(sessionStart).toISOString();
+    const userRow = JSON.stringify({
+      type: "user",
+      sessionId: "sess-custom",
+      timestamp: tsIso,
+      message: { role: "user", content: "Initial long user prompt" },
+    });
+    const assistantRow = JSON.stringify({
+      type: "assistant",
+      sessionId: "sess-custom",
+      timestamp: tsIso,
+      cwd: "/workspace/acme",
+      message: {
+        id: "msg-1",
+        model: "claude-sonnet-4-6",
+        usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 400, cache_creation_input_tokens: 0 },
+      },
+    });
+    const customRow = JSON.stringify({
+      type: "custom-title",
+      customTitle: "Renamed Claude Session",
+      sessionId: "sess-custom",
+    });
+    await writeFile(claudeFile, `${userRow}\n${assistantRow}\n`);
+    const scanState: ScanState = { ...state, buckets: {}, sessions: {}, files: {}, recent: {} };
+    await scanClaudeFile(scanState, claudeFile);
+    assert.equal(scanState.sessions["claude\u0001sess-custom"]?.title, "Initial long user prompt");
+
+    // Simulate legacy FileState from before customTitleChecked existed and append custom-title.
+    delete scanState.files[claudeFile]!.customTitleChecked;
+    await writeFile(claudeFile, `${userRow}\n${assistantRow}\n${customRow}\n`);
+    await scanClaudeFile(scanState, claudeFile);
+    assert.equal(scanState.sessions["claude\u0001sess-custom"]?.title, "Renamed Claude Session");
+
+    // Simulate already-scanned file at EOF without customTitleChecked (tail backfill).
+    const eofState: ScanState = {
+      ...scanState,
+      sessions: {
+        "claude\u0001sess-custom": {
+          ...scanState.sessions["claude\u0001sess-custom"]!,
+          title: "Initial long user prompt",
+        },
+      },
+      files: {
+        [claudeFile]: {
+          ...scanState.files[claudeFile]!,
+          customTitle: undefined,
+          customTitleChecked: undefined,
+        },
+      },
+    };
+    await scanClaudeFile(eofState, claudeFile);
+    assert.equal(eofState.sessions["claude\u0001sess-custom"]?.title, "Renamed Claude Session");
+  } finally {
+    await rm(claudeRoot, { recursive: true, force: true });
   }
 }
 
