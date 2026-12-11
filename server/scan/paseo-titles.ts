@@ -9,12 +9,19 @@ const PROVIDER_TO_HARNESS: Record<string, string> = {
 
 const MAX_TITLE_CHARS = 120;
 
+export interface PaseoSessionMeta {
+  title: string;
+  paseoId?: string;
+}
+
 export interface PaseoTitleIndex {
   get(harness: string, sid: string): string | undefined;
+  getMeta?(harness: string, sid: string): PaseoSessionMeta | undefined;
 }
 
 const EMPTY_INDEX: PaseoTitleIndex = {
   get: () => undefined,
+  getMeta: () => undefined,
 };
 
 function cleanTitle(raw: unknown): string {
@@ -95,14 +102,15 @@ function recordTimestamp(record: Record<string, unknown>): number {
 
 interface TitleEntry {
   title: string;
+  paseoId?: string;
   ts: number;
   priority: number;
 }
 
-function putEntry(map: Map<string, TitleEntry>, key: string, title: string, ts: number, priority: number): void {
+function putEntry(map: Map<string, TitleEntry>, key: string, title: string, ts: number, priority: number, paseoId?: string): void {
   const prev = map.get(key);
   if (!prev || priority > prev.priority || (priority === prev.priority && ts >= prev.ts)) {
-    map.set(key, { title, ts, priority });
+    map.set(key, { title, paseoId, ts, priority });
   }
 }
 
@@ -154,6 +162,10 @@ export async function loadPaseoTitles(
           get(harness: string, sid: string): string | undefined {
             return byHarnessSid.get(`${harness}\u0001${sid}`)?.title;
           },
+          getMeta(harness: string, sid: string): PaseoSessionMeta | undefined {
+            const entry = byHarnessSid.get(`${harness}\u0001${sid}`);
+            return entry ? { title: entry.title, ...(entry.paseoId ? { paseoId: entry.paseoId } : {}) } : undefined;
+          },
         }
       : EMPTY_INDEX;
   }
@@ -193,18 +205,26 @@ export async function loadPaseoTitles(
       }
       const title = cleanTitle(record.title);
       if (!title) return;
+      const paseoId = typeof record.id === "string" && record.id.trim() ? record.id.trim() : undefined;
       const fallbackHarness = normalizeHarness(record.provider);
       const ts = recordTimestamp(record);
       for (const { harness, sid, priority } of collectPersistenceTargets(record, fallbackHarness)) {
-        if (harness) putEntry(byHarnessSid, `${harness}\u0001${sid}`, title, ts, priority);
-        putEntry(bySid, sid, title, ts, priority);
+        if (harness) putEntry(byHarnessSid, `${harness}\u0001${sid}`, title, ts, priority, paseoId);
+        putEntry(bySid, sid, title, ts, priority, paseoId);
       }
     }),
   );
 
+  const lookup = (harness: string, sid: string): TitleEntry | undefined =>
+    byHarnessSid.get(`${harness}\u0001${sid}`) ?? bySid.get(sid);
+
   return {
     get(harness: string, sid: string): string | undefined {
-      return byHarnessSid.get(`${harness}\u0001${sid}`)?.title ?? bySid.get(sid)?.title;
+      return lookup(harness, sid)?.title;
+    },
+    getMeta(harness: string, sid: string): PaseoSessionMeta | undefined {
+      const entry = lookup(harness, sid);
+      return entry ? { title: entry.title, ...(entry.paseoId ? { paseoId: entry.paseoId } : {}) } : undefined;
     },
   };
 }

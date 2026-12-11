@@ -300,6 +300,8 @@ export function UsageScreen(props: PluginScreenProps) {
                   void refreshUsage({}).then(() => {
                     void query.refetch();
                     void agentQuery.refetch();
+                    void queryClient.invalidateQueries({ queryKey: ["agent-usage-projects"] });
+                    void queryClient.invalidateQueries({ queryKey: ["agent-usage-project-detail"] });
                   });
                 }}
               >
@@ -409,7 +411,18 @@ export function UsageScreen(props: PluginScreenProps) {
         ) : null}
 
         {dashboardData ? (
-          <Dashboard data={dashboardData} scope={activeTab === "overview" ? "aggregate" : "agent"} theme={theme} compact={compact} />
+          <Dashboard
+            data={dashboardData}
+            scope={activeTab === "overview" ? "aggregate" : "agent"}
+            theme={theme}
+            compact={compact}
+            scopeFilter={{
+              range: effectiveRange,
+              origin: deviceOrigin,
+              custom: customPayload,
+              agent: activeTab === "overview" ? undefined : activeTab,
+            }}
+          />
         ) : (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>{activeTab === "overview" ? (data?.scanning ? t("empty.preparing") : t("empty.noData")) : t("common.loading")}</Text>

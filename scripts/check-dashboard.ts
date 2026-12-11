@@ -20,8 +20,9 @@ import {
 } from "../client/dashboard-model";
 
 let config = defaultDashboard();
-assert.equal(config.pages.length, 6, "six preset pages");
+assert.equal(config.pages.length, 7, "seven preset pages");
 assert.equal(config.pages[0]?.id, "overview");
+assert.equal(config.pages[1]?.id, "projects");
 assert.equal(config.pages.find((page) => page.id === "compare")?.cards.length, 5);
 assert.equal(visiblePageCards(config.pages.find((page) => page.id === "compare")!, "agent").length, 2);
 
@@ -60,10 +61,10 @@ assert.equal(config.pages.find((page) => page.id === "overview")?.cards.length, 
 assert.equal(config.pages.find((page) => page.id === "overview")?.customized, false);
 
 const sanitized = sanitizeDashboard(JSON.parse(JSON.stringify(config)));
-assert.equal(sanitized.pages.length, 6);
+assert.equal(sanitized.pages.length, 7);
 assert.deepEqual(splitRows(sanitized.pages[0]!.cards.slice(0, 5), false).map((row) => row.length), [1, 1, 2, 1]);
 assert.equal(visiblePageCards(sanitized.pages[0]!, "agent").length, 4);
-assert.equal(resetAll(sanitized).pages.length, 6);
+assert.equal(resetAll(sanitized).pages.length, 7);
 assert.equal(splitRows(sanitized.pages[0]!.cards, true).every((row) => row.length === 1), true);
 
 setLanguageMode("zh");

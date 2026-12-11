@@ -1,9 +1,16 @@
-import type { UsageAgent, UsageOrigin, UsageSeriesPoint, UsageSessionItem, UsageTotals } from "../../shared/usage";
+import type { UsageAgent, UsageOrigin, UsageRangeKey, UsageSeriesPoint, UsageSessionItem, UsageTotals } from "../../shared/usage";
 import type { DashboardData } from "../dashboard-data";
 import { cacheHitRate } from "../dashboard-data";
 import type { Locale } from "../dashboard-model";
 import type { Theme } from "../visuals";
 import { formatCount, formatDurationMs, formatTokens, formatUsd } from "../format";
+
+export interface ScopeFilter {
+  range: UsageRangeKey;
+  origin?: string;
+  custom?: { from: string; to: string };
+  agent?: string;
+}
 
 export interface CardProps {
   data: DashboardData;
@@ -12,6 +19,7 @@ export interface CardProps {
   locale: Locale;
   budgetUsd?: number;
   localAlias?: string;
+  scopeFilter?: ScopeFilter;
 }
 
 export function pick(locale: Locale, zh: string, en: string): string {

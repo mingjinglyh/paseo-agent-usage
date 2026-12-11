@@ -7,10 +7,14 @@ import type {
   UsageGranularity,
   UsageHistogramBucket,
   UsagePairMatrices,
+  UsageProjectDetail,
+  UsageProjectModelItem,
+  UsageProjectSummary,
   UsageRangeKey,
   UsageReport,
   UsageRequestStats,
   UsageSessionItem,
+  UsageSessionModelItem,
   UsageSessionStats,
   UsageTimeMatrix,
   UsageTotals,
@@ -593,9 +597,17 @@ interface CollectedSession {
 }
 
 function priceSessionEntry(
+  harness: string,
   entry: SessionEntry,
   customPrices?: readonly CustomModelPrice[],
-): { reportedCostUsd: number; estimatedCostUsd: number; costUsd: number; cacheSavingsUsd: number; costSource: CostSource } {
+): {
+  reportedCostUsd: number;
+  estimatedCostUsd: number;
+  costUsd: number;
+  cacheSavingsUsd: number;
+  costSource: CostSource;
+  models: UsageSessionModelItem[];
+} {
   const reported = Math.max(0, entry.cost);
   const totalTokens = entry.i + entry.o + entry.cr + entry.cw;
   let cacheSavings = 0;
@@ -603,7 +615,24 @@ function priceSessionEntry(
   let unpricedTokens = 0;
   const modelEntries = entry.models ? Object.entries(entry.models) : [];
   if (modelEntries.length > 0) {
+    const rawModels: Array<{
+      model: string;
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      totalTokens: number;
+      billedWeight: number;
+      unbilledEstimated: number;
+      unbilledUnpriced: number;
+      fullSource: CostSource;
+    }> = [];
     for (const [model, tuple] of modelEntries) {
+      const input = round0(tuple[0]);
+      const output = round0(tuple[1]);
+      const cacheRead = round0(tuple[2]);
+      const cacheWrite = round0(tuple[3]);
+      const modelTotal = input + output + cacheRead + cacheWrite;
       const fullPriced = estimateTokenCost(
         model,
         { input: tuple[0], output: tuple[1], cacheRead: tuple[2], cacheWrite: tuple[3], reportedCost: 0 },
@@ -613,12 +642,33 @@ function priceSessionEntry(
       if (reported <= 0) {
         estimated += fullPriced.estimatedCostUsd;
         unpricedTokens += fullPriced.unpricedTokens;
+        rawModels.push({
+          model,
+          input,
+          output,
+          cacheRead,
+          cacheWrite,
+          totalTokens: modelTotal,
+          billedWeight: 0,
+          unbilledEstimated: fullPriced.estimatedCostUsd,
+          unbilledUnpriced: fullPriced.unpricedTokens,
+          fullSource: fullPriced.source,
+        });
       } else if (entry.bt !== undefined) {
         const billed = entry.bt[model] ?? [0, 0, 0, 0];
+        const billedEstimate = estimateTokenCost(
+          model,
+          { input: billed[0], output: billed[1], cacheRead: billed[2], cacheWrite: billed[3], reportedCost: 0 },
+          customPrices,
+        );
+        const billedTokens = Math.max(0, billed[0] + billed[1] + billed[2] + billed[3]);
+        const billedWeight = billedEstimate.estimatedCostUsd > 0 ? billedEstimate.estimatedCostUsd : billedTokens > 0 ? billedTokens * 1e-9 : 0;
         const unbilledInput = Math.max(0, tuple[0] - billed[0]);
         const unbilledOutput = Math.max(0, tuple[1] - billed[1]);
         const unbilledCacheRead = Math.max(0, tuple[2] - billed[2]);
         const unbilledCacheWrite = Math.max(0, tuple[3] - billed[3]);
+        let unbilledEstimated = 0;
+        let unbilledUnpriced = 0;
         if (unbilledInput + unbilledOutput + unbilledCacheRead + unbilledCacheWrite > 0) {
           const unbilledPriced = estimateTokenCost(
             model,
@@ -631,11 +681,73 @@ function priceSessionEntry(
             },
             customPrices,
           );
-          estimated += unbilledPriced.estimatedCostUsd;
-          unpricedTokens += unbilledPriced.unpricedTokens;
+          unbilledEstimated = unbilledPriced.estimatedCostUsd;
+          unbilledUnpriced = unbilledPriced.unpricedTokens;
+          estimated += unbilledEstimated;
+          unpricedTokens += unbilledUnpriced;
         }
+        rawModels.push({
+          model,
+          input,
+          output,
+          cacheRead,
+          cacheWrite,
+          totalTokens: modelTotal,
+          billedWeight,
+          unbilledEstimated,
+          unbilledUnpriced,
+          fullSource: fullPriced.source,
+        });
+      } else {
+        const weight = fullPriced.estimatedCostUsd > 0 ? fullPriced.estimatedCostUsd : modelTotal;
+        rawModels.push({
+          model,
+          input,
+          output,
+          cacheRead,
+          cacheWrite,
+          totalTokens: modelTotal,
+          billedWeight: weight,
+          unbilledEstimated: 0,
+          unbilledUnpriced: 0,
+          fullSource: "reported",
+        });
       }
     }
+    const weightTotal = rawModels.reduce((acc, item) => acc + item.billedWeight, 0);
+    const tokenFallbackTotal = rawModels.reduce((acc, item) => acc + item.totalTokens, 0);
+    const models: UsageSessionModelItem[] = rawModels
+      .map((item) => {
+        const reportedShare =
+          reported > 0
+            ? weightTotal > 0
+              ? reported * (item.billedWeight / weightTotal)
+              : tokenFallbackTotal > 0
+                ? reported * (item.totalTokens / tokenFallbackTotal)
+                : 0
+            : 0;
+        const modelCost = reportedShare + item.unbilledEstimated;
+        const modelSource: CostSource =
+          reportedShare > 0 && item.unbilledEstimated > 0
+            ? "mixed"
+            : reportedShare > 0
+              ? "reported"
+              : item.unbilledUnpriced > 0 && item.unbilledEstimated <= 0
+                ? "unpriced"
+                : item.fullSource;
+        return {
+          agent: harness,
+          model: item.model || "unknown",
+          input: item.input,
+          output: item.output,
+          cacheRead: item.cacheRead,
+          cacheWrite: item.cacheWrite,
+          totalTokens: item.totalTokens,
+          costUsd: round4(modelCost),
+          costSource: modelSource,
+        };
+      })
+      .sort((a, b) => b.totalTokens - a.totalTokens);
     const costSource: CostSource =
       reported > 0 && estimated > 0
         ? "mixed"
@@ -650,10 +762,11 @@ function priceSessionEntry(
       costUsd: reported + estimated,
       cacheSavingsUsd: cacheSavings,
       costSource,
+      models,
     };
   }
   if (reported > 0) {
-    return { reportedCostUsd: reported, estimatedCostUsd: 0, costUsd: reported, cacheSavingsUsd: 0, costSource: "reported" };
+    return { reportedCostUsd: reported, estimatedCostUsd: 0, costUsd: reported, cacheSavingsUsd: 0, costSource: "reported", models: [] };
   }
   // Legacy v13 sessions or older remote projections lack `entry.models`; mark non-empty sessions unpriced.
   return {
@@ -662,6 +775,7 @@ function priceSessionEntry(
     costUsd: 0,
     cacheSavingsUsd: 0,
     costSource: totalTokens > 0 ? "unpriced" : "estimated",
+    models: [],
   };
 }
 
@@ -673,11 +787,16 @@ function collectSessions(
     origin?: string | null;
     enabled?: ReadonlySet<string>;
     agent?: string | null;
+    project?: string;
+    overlap?: boolean;
+    mergeByPaseo?: boolean;
     customPrices?: readonly CustomModelPrice[];
     paseoTitles?: PaseoTitleIndex;
   },
 ): CollectedSession[] {
   const matched: CollectedSession[] = [];
+  const merged = new Map<string, { item: UsageSessionItem; agents: Set<string>; models: Map<string, UsageSessionModelItem> }>();
+
   for (const source of collectSessionSources(state)) {
     if (options.origin && source.id !== options.origin) continue;
     for (const [key, entry] of Object.entries(source.sessions)) {
@@ -689,36 +808,107 @@ function collectSessions(
       if (!sid) continue;
       if (options.enabled && !options.enabled.has(harness)) continue;
       if (options.agent && harness !== options.agent) continue;
-      if (entry.s < options.startMs || entry.s > options.endMs) continue;
+      if (options.project !== undefined && entry.p !== options.project) continue;
+      const entryEnd = entry.e > 0 ? entry.e : entry.s;
+      const inWindow = options.overlap
+        ? entryEnd >= options.startMs && entry.s <= options.endMs
+        : entry.s >= options.startMs && entry.s <= options.endMs;
+      if (!inWindow) continue;
       const durationMs = Math.max(0, entry.e - entry.s);
-      const priced = priceSessionEntry(entry, options.customPrices);
+      const priced = priceSessionEntry(harness, entry, options.customPrices);
       const fallbackTitle = typeof entry.title === "string" && !MACHINE_LABEL.test(entry.title.trim()) ? entry.title : "";
-      const title = (source.id === "local" ? options.paseoTitles?.get(harness, sid) : undefined) || fallbackTitle;
-      matched.push({
+      const paseoMeta = source.id === "local" ? options.paseoTitles?.getMeta?.(harness, sid) : undefined;
+      const paseoTitle = paseoMeta?.title ?? (source.id === "local" ? options.paseoTitles?.get(harness, sid) : undefined);
+      const title = paseoTitle || fallbackTitle;
+      const inRangeOnly = entry.s >= options.startMs && entryEnd <= options.endMs;
+      const baseItem: UsageSessionItem = {
+        id: sid,
+        title,
         agent: harness,
-        item: {
-          id: sid,
-          title,
-          agent: harness,
-          project: entry.p,
-          start: round0(entry.s),
-          end: round0(entry.e),
-          durationMs: round0(durationMs),
-          requests: round0(entry.r),
-          input: round0(entry.i),
-          output: round0(entry.o),
-          cacheRead: round0(entry.cr),
-          cacheWrite: round0(entry.cw),
-          totalTokens: round0(entry.i + entry.o + entry.cr + entry.cw),
-          reportedCostUsd: round2(priced.reportedCostUsd),
-          estimatedCostUsd: round2(priced.estimatedCostUsd),
-          costUsd: round2(priced.costUsd),
-          cacheSavingsUsd: round2(priced.cacheSavingsUsd),
-          costSource: priced.costSource,
-          credits: round2(entry.credits),
-        },
-      });
+        agents: [harness],
+        project: entry.p,
+        start: round0(entry.s),
+        end: round0(entry.e),
+        durationMs: round0(durationMs),
+        requests: round0(entry.r),
+        input: round0(entry.i),
+        output: round0(entry.o),
+        cacheRead: round0(entry.cr),
+        cacheWrite: round0(entry.cw),
+        totalTokens: round0(entry.i + entry.o + entry.cr + entry.cw),
+        reportedCostUsd: round2(priced.reportedCostUsd),
+        estimatedCostUsd: round2(priced.estimatedCostUsd),
+        costUsd: round2(priced.costUsd),
+        cacheSavingsUsd: round2(priced.cacheSavingsUsd),
+        costSource: priced.costSource,
+        credits: round2(entry.credits),
+        inRangeOnly,
+        ...(priced.models.length > 0 ? { models: priced.models } : {}),
+      };
+
+      if (options.mergeByPaseo && !options.agent && source.id === "local" && paseoMeta?.paseoId) {
+        const mergeKey = `${source.id}\u0001${paseoMeta.paseoId}\u0001${entry.p}`;
+        const existing = merged.get(mergeKey);
+        if (!existing) {
+          const modelMap = new Map<string, UsageSessionModelItem>();
+          for (const modelItem of priced.models) {
+            modelMap.set(`${modelItem.agent}\u0001${modelItem.model}`, { ...modelItem });
+          }
+          merged.set(mergeKey, {
+            item: { ...baseItem, id: paseoMeta.paseoId },
+            agents: new Set([harness]),
+            models: modelMap,
+          });
+        } else {
+          const target = existing.item;
+          existing.agents.add(harness);
+          target.start = Math.min(target.start, baseItem.start);
+          target.end = Math.max(target.end, baseItem.end);
+          target.durationMs = Math.max(0, target.end - target.start);
+          target.requests += baseItem.requests;
+          target.input += baseItem.input;
+          target.output += baseItem.output;
+          target.cacheRead += baseItem.cacheRead;
+          target.cacheWrite += baseItem.cacheWrite;
+          target.totalTokens += baseItem.totalTokens;
+          target.reportedCostUsd = round2(target.reportedCostUsd + baseItem.reportedCostUsd);
+          target.estimatedCostUsd = round2(target.estimatedCostUsd + baseItem.estimatedCostUsd);
+          target.costUsd = round2(target.costUsd + baseItem.costUsd);
+          target.cacheSavingsUsd = round2(target.cacheSavingsUsd + baseItem.cacheSavingsUsd);
+          target.credits = round2(target.credits + baseItem.credits);
+          target.inRangeOnly = Boolean(target.inRangeOnly && baseItem.inRangeOnly);
+          if (target.reportedCostUsd > 0 && target.estimatedCostUsd > 0) target.costSource = "mixed";
+          else if (target.reportedCostUsd > 0) target.costSource = "reported";
+          else if (target.costSource === "unpriced" || baseItem.costSource === "unpriced") {
+            target.costSource = target.estimatedCostUsd > 0 ? "mixed" : "unpriced";
+          }
+          for (const modelItem of priced.models) {
+            const mKey = `${modelItem.agent}\u0001${modelItem.model}`;
+            const prevModel = existing.models.get(mKey);
+            if (!prevModel) {
+              existing.models.set(mKey, { ...modelItem });
+            } else {
+              prevModel.input += modelItem.input;
+              prevModel.output += modelItem.output;
+              prevModel.cacheRead += modelItem.cacheRead;
+              prevModel.cacheWrite += modelItem.cacheWrite;
+              prevModel.totalTokens += modelItem.totalTokens;
+              prevModel.costUsd = round4(prevModel.costUsd + modelItem.costUsd);
+              if (prevModel.costSource !== modelItem.costSource) prevModel.costSource = "mixed";
+            }
+          }
+          target.agents = [...existing.agents];
+          target.models = [...existing.models.values()].sort((a, b) => b.totalTokens - a.totalTokens);
+        }
+        continue;
+      }
+
+      matched.push({ agent: harness, item: baseItem });
     }
+  }
+
+  for (const entry of merged.values()) {
+    matched.push({ agent: entry.item.agent, item: entry.item });
   }
   return matched;
 }
@@ -1411,5 +1601,173 @@ export function buildAgentReport(
     hourOfWeek,
     hourOfDay,
     weekday,
+  };
+}
+
+function buildProjectBucketsSummary(
+  state: ScanState,
+  win: RangeWindow,
+  options: {
+    origin?: string | null;
+    enabled?: ReadonlySet<string>;
+    agent?: string | null;
+    projectFilter?: string;
+    customPrices?: readonly CustomModelPrice[];
+    sessionCounts: ReadonlyMap<string, number>;
+  },
+): UsageProjectSummary[] {
+  const startKey = hourKeyOf(win.start);
+  const endKey = hourKeyOf(win.end);
+  const map = new Map<
+    string,
+    {
+      totals: Aggregate;
+      agents: Set<string>;
+      models: Map<string, Aggregate & { agent: string; model: string }>;
+    }
+  >();
+
+  for (const source of collectSources(state)) {
+    if (options.origin && source.id !== options.origin) continue;
+    for (const [key, bucket] of Object.entries(source.buckets)) {
+      const { bucketKey, harness, model, project } = parseBucketKey(key);
+      if (bucketKey < startKey || bucketKey > endKey) continue;
+      if (options.enabled && !options.enabled.has(harness)) continue;
+      if (options.agent && harness !== options.agent) continue;
+      if (options.projectFilter !== undefined && project !== options.projectFilter) continue;
+      const priced = priceBucket(model, bucket, options.customPrices);
+      let entry = map.get(project);
+      if (!entry) {
+        entry = { totals: zero(), agents: new Set(), models: new Map() };
+        map.set(project, entry);
+      }
+      addAggregate(entry.totals, bucket, model, priced);
+      entry.agents.add(harness);
+      const modelKey = `${harness}\u0001${model}`;
+      let modelAgg = entry.models.get(modelKey);
+      if (!modelAgg) {
+        modelAgg = Object.assign(zero(), { agent: harness, model });
+        entry.models.set(modelKey, modelAgg);
+      }
+      addAggregate(modelAgg, bucket, model, priced);
+    }
+  }
+
+  return [...map.entries()]
+    .map(([project, entry]) => {
+      const models: UsageProjectModelItem[] = [...entry.models.values()]
+        .sort((a, b) => tokenTotal(b) - tokenTotal(a))
+        .map((modelAgg) => ({
+          agent: modelAgg.agent,
+          model: modelAgg.model || "unknown",
+          requests: round0(modelAgg.requests),
+          input: round0(modelAgg.input),
+          output: round0(modelAgg.output),
+          cacheRead: round0(modelAgg.cacheRead),
+          cacheWrite: round0(modelAgg.cacheWrite),
+          reasoning: round0(modelAgg.reasoning),
+          totalTokens: round0(tokenTotal(modelAgg)),
+          costUsd: round4(modelAgg.cost),
+          costSource: modelCostSource(modelAgg),
+        }));
+      return {
+        project,
+        requests: round0(entry.totals.requests),
+        input: round0(entry.totals.input),
+        output: round0(entry.totals.output),
+        cacheRead: round0(entry.totals.cacheRead),
+        cacheWrite: round0(entry.totals.cacheWrite),
+        reasoning: round0(entry.totals.reasoning),
+        totalTokens: round0(tokenTotal(entry.totals)),
+        reportedCostUsd: round2(entry.totals.reportedCost),
+        estimatedCostUsd: round2(entry.totals.estimatedCost),
+        costUsd: round2(entry.totals.cost),
+        cacheSavingsUsd: round2(entry.totals.cacheSavings),
+        costSource: modelCostSource(entry.totals),
+        credits: round2(entry.totals.credits),
+        sessionCount: options.sessionCounts.get(project) ?? 0,
+        agents: [...entry.agents],
+        models,
+      };
+    })
+    .sort((a, b) => b.totalTokens - a.totalTokens);
+}
+
+export function buildProjectsReport(
+  state: ScanState,
+  range: UsageRangeKey,
+  origin?: string,
+  enabledHarnesses?: ReadonlySet<string>,
+  custom?: { from?: string; to?: string } | null,
+  agent?: string,
+  customModelPrices?: readonly CustomModelPrice[],
+  paseoTitles?: PaseoTitleIndex,
+): { projects: UsageProjectSummary[] } {
+  const now = new Date();
+  const win = rangeWindow(range, now, custom);
+  const sessions = collectSessions(state, {
+    startMs: win.start.getTime(),
+    endMs: win.end.getTime(),
+    origin: origin ?? null,
+    enabled: enabledHarnesses,
+    agent: agent ?? null,
+    overlap: true,
+    mergeByPaseo: !agent,
+    customPrices: customModelPrices,
+    paseoTitles,
+  });
+  const sessionCounts = new Map<string, number>();
+  for (const session of sessions) {
+    sessionCounts.set(session.item.project, (sessionCounts.get(session.item.project) ?? 0) + 1);
+  }
+  const projects = buildProjectBucketsSummary(state, win, {
+    origin: origin ?? null,
+    enabled: enabledHarnesses,
+    agent: agent ?? null,
+    customPrices: customModelPrices,
+    sessionCounts,
+  });
+  return { projects };
+}
+
+export function buildProjectDetailReport(
+  state: ScanState,
+  project: string,
+  range: UsageRangeKey,
+  origin?: string,
+  enabledHarnesses?: ReadonlySet<string>,
+  custom?: { from?: string; to?: string } | null,
+  agent?: string,
+  customModelPrices?: readonly CustomModelPrice[],
+  paseoTitles?: PaseoTitleIndex,
+): UsageProjectDetail {
+  const now = new Date();
+  const win = rangeWindow(range, now, custom);
+  const sessions = collectSessions(state, {
+    startMs: win.start.getTime(),
+    endMs: win.end.getTime(),
+    origin: origin ?? null,
+    enabled: enabledHarnesses,
+    agent: agent ?? null,
+    project,
+    overlap: true,
+    mergeByPaseo: !agent,
+    customPrices: customModelPrices,
+    paseoTitles,
+  })
+    .map((entry) => entry.item)
+    .sort((a, b) => b.totalTokens - a.totalTokens);
+  const sessionCounts = new Map<string, number>([[project, sessions.length]]);
+  const summaries = buildProjectBucketsSummary(state, win, {
+    origin: origin ?? null,
+    enabled: enabledHarnesses,
+    agent: agent ?? null,
+    projectFilter: project,
+    customPrices: customModelPrices,
+    sessionCounts,
+  });
+  return {
+    summary: summaries[0] ?? null,
+    sessions,
   };
 }

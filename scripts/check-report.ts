@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildAgentReport, buildReport } from "../server/report";
+import { buildAgentReport, buildProjectDetailReport, buildProjectsReport, buildReport } from "../server/report";
 import { scanClaudeFile } from "../server/scan/claude";
 import { loadPaseoTitles } from "../server/scan/paseo-titles";
 import type { ScanState, UsageBucket } from "../server/scan/state";
@@ -167,6 +167,66 @@ async function checkPaseoTitlesAndCacheRate(): Promise<void> {
     assert.equal(remoteClaude?.title, "Remote Native Title", "remote sessions must not use local Paseo titles");
     const machineFiltered = withTitles.sessionStats.top.find((item) => item.id === "s-machine");
     assert.equal(machineFiltered?.title, "", "system-reminder titles must be suppressed");
+
+    // Project report + project detail with multi-model session and cross-provider Paseo merging
+    const projectBuckets: Record<string, UsageBucket> = {
+      ...state.buckets,
+      [b(current, "agy", "gemini-fixture", "project-a")]: bucket(2, 100, 50, 900, 0, 0),
+      [b(current, "claude", "claude-sonnet-4-6", "project-a")]: bucket(1, 200, 40, 600, 0, 0),
+      [b(current, "claude", "claude-opus-4-6", "project-a")]: bucket(1, 300, 60, 800, 0, 0),
+    };
+    const projectState: ScanState = {
+      ...localAndRemoteState,
+      buckets: projectBuckets,
+      sessions: {
+        ...localAndRemoteState.sessions,
+        "claude\u0001claude-prev-1": {
+          s: sessionStart + 1000,
+          e: sessionStart + 15_000,
+          r: 2,
+          i: 500,
+          o: 100,
+          cr: 1400,
+          cw: 0,
+          rz: 0,
+          cost: 0,
+          credits: 0,
+          p: "project-a",
+          models: {
+            "claude-sonnet-4-6": [200, 40, 600, 0],
+            "claude-opus-4-6": [300, 60, 800, 0],
+          },
+        },
+        "agy\u0001agy-sess-1": {
+          s: sessionStart + 2000,
+          e: sessionStart + 20_000,
+          r: 2,
+          i: 100,
+          o: 50,
+          cr: 900,
+          cw: 0,
+          rz: 0,
+          cost: 0,
+          credits: 0,
+          p: "project-a",
+          models: {
+            "gemini-fixture": [100, 50, 900, 0],
+          },
+        },
+      },
+    };
+    const projectsReport = buildProjectsReport(projectState, "7d", undefined, allEnabled, null, undefined, undefined, titles);
+    const projA = projectsReport.projects.find((item) => item.project === "project-a");
+    assert.ok(projA, "project-a must be present in projects report");
+    assert.equal(projA.models.length >= 3, true, "project-a must aggregate all models");
+
+    const projDetail = buildProjectDetailReport(projectState, "project-a", "7d", undefined, allEnabled, null, undefined, undefined, titles);
+    assert.ok(projDetail.summary);
+    const mergedPaseoChat = projDetail.sessions.find((item) => item.id === "agent-1");
+    assert.ok(mergedPaseoChat, "cross-provider Paseo conversation must merge by paseoId");
+    assert.equal(mergedPaseoChat.title, "Paseo Agy Title");
+    assert.equal(mergedPaseoChat.models?.length, 3, "merged conversation must list models from both claude and agy");
+    assert.deepEqual(mergedPaseoChat.agents?.slice().sort(), ["agy", "claude"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

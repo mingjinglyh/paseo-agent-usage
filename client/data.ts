@@ -1,6 +1,19 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { usageAgentRpc, usageAgentsGetRpc, usageAgentsSetRpc, usagePrefsGetRpc, usagePrefsSetRpc, usageRefreshRpc, usageReportRpc, usageUpdateCheckRpc, type UsageGranularity, type UsageRangeKey } from "../shared/usage";
+import {
+  usageAgentRpc,
+  usageAgentsGetRpc,
+  usageAgentsSetRpc,
+  usagePrefsGetRpc,
+  usagePrefsSetRpc,
+  usageProjectDetailRpc,
+  usageProjectsRpc,
+  usageRefreshRpc,
+  usageReportRpc,
+  usageUpdateCheckRpc,
+  type UsageGranularity,
+  type UsageRangeKey,
+} from "../shared/usage";
 
 export const PREFS_QUERY_KEY = ["agent-usage-prefs"] as const;
 
@@ -25,6 +38,30 @@ export function useAgentReport(agent: string, range: UsageRangeKey, enabled = tr
   return useQuery({
     queryKey: ["agent-usage-agent", agent, range, origin ?? "aggregate", custom ? `${custom.from}~${custom.to}` : "", granularity],
     queryFn: () => call({ agent, range, origin, ...(custom ? { from: custom.from, to: custom.to } : {}), granularity }),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useProjectsReport(range: UsageRangeKey, origin?: string, custom?: CustomRange, agent?: string, enabled = true) {
+  const call = useRpc(usageProjectsRpc);
+  return useQuery({
+    queryKey: ["agent-usage-projects", range, origin ?? "aggregate", agent ?? "all", custom ? `${custom.from}~${custom.to}` : ""],
+    queryFn: () => call({ range, origin, agent, ...(custom ? { from: custom.from, to: custom.to } : {}) }),
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 10_000,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useProjectDetail(project: string, range: UsageRangeKey, origin?: string, custom?: CustomRange, agent?: string, enabled = true) {
+  const call = useRpc(usageProjectDetailRpc);
+  return useQuery({
+    queryKey: ["agent-usage-project-detail", project, range, origin ?? "aggregate", agent ?? "all", custom ? `${custom.from}~${custom.to}` : ""],
+    queryFn: () => call({ project, range, origin, agent, ...(custom ? { from: custom.from, to: custom.to } : {}) }),
     enabled,
     placeholderData: keepPreviousData,
     staleTime: 10_000,

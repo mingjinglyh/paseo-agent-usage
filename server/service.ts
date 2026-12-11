@@ -2,8 +2,8 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { normalizeModelId } from "../shared/pricing";
 import { AGENT_IDS, AGENT_LABELS, DEFAULT_ARCHIVE_RETENTION_DAYS, customModelPriceSchema, dashboardConfigSchema } from "../shared/usage";
-import type { CustomModelPriceConfig, UsageAgentReport, UsageAgentSetItem, UsageAgentToggle, UsageGranularity, UsageHostForm, UsageHostListItem, UsagePrefs, UsageRangeKey, UsageReport } from "../shared/usage";
-import { buildAgentReport, buildReport, type HostView } from "./report";
+import type { CustomModelPriceConfig, UsageAgentReport, UsageAgentSetItem, UsageAgentToggle, UsageGranularity, UsageHostForm, UsageHostListItem, UsagePrefs, UsageProjectDetail, UsageProjectSummary, UsageRangeKey, UsageReport } from "../shared/usage";
+import { buildAgentReport, buildProjectDetailReport, buildProjectsReport, buildReport, type HostView } from "./report";
 import { setServerLocale, st } from "./i18n";
 import { applyHostForms, readHostsFile, writeHostsFile } from "./remote/hosts-file";
 import { pullHost, testHost, type HostConfig } from "./remote/ssh";
@@ -16,6 +16,8 @@ import { num } from "./scan/util";
 export interface UsageService {
   report(range: UsageRangeKey, origin?: string, custom?: { from?: string; to?: string }, granularity?: UsageGranularity): Promise<UsageReport>;
   agentReport(agent: string, range: UsageRangeKey, origin?: string, custom?: { from?: string; to?: string }, granularity?: UsageGranularity): Promise<UsageAgentReport>;
+  projectsReport(range: UsageRangeKey, origin?: string, custom?: { from?: string; to?: string }, agent?: string): Promise<{ projects: UsageProjectSummary[] }>;
+  projectDetail(project: string, range: UsageRangeKey, origin?: string, custom?: { from?: string; to?: string }, agent?: string): Promise<UsageProjectDetail>;
   agentsGet(): Promise<{ agents: UsageAgentToggle[] }>;
   agentsSet(agents: UsageAgentSetItem[]): Promise<{ saved: boolean; error: string | null }>;
   prefsGet(locale?: "zh" | "en"): Promise<UsagePrefs>;
@@ -508,6 +510,41 @@ export function createUsageService(): UsageService {
     );
   }
 
+  async function projectsReport(range: UsageRangeKey, origin?: string, custom?: { from?: string; to?: string }, agent?: string): Promise<{ projects: UsageProjectSummary[] }> {
+    await loaded;
+    await refreshAgentsConfig(false);
+    await refreshPrefs(false);
+    const titles = await refreshPaseoTitles(false);
+    return buildProjectsReport(
+      state,
+      range,
+      origin,
+      enabledHarnesses(),
+      custom,
+      agent,
+      prefs.customModelPrices,
+      titles,
+    );
+  }
+
+  async function projectDetail(project: string, range: UsageRangeKey, origin?: string, custom?: { from?: string; to?: string }, agent?: string): Promise<UsageProjectDetail> {
+    await loaded;
+    await refreshAgentsConfig(false);
+    await refreshPrefs(false);
+    const titles = await refreshPaseoTitles(false);
+    return buildProjectDetailReport(
+      state,
+      project,
+      range,
+      origin,
+      enabledHarnesses(),
+      custom,
+      agent,
+      prefs.customModelPrices,
+      titles,
+    );
+  }
+
   async function hostsList(): Promise<{ hosts: UsageHostListItem[] }> {
     await loaded;
     const hosts = await readHostsFile(dir);
@@ -657,5 +694,5 @@ export function createUsageService(): UsageService {
     void pullHosts(false);
   });
 
-  return { report, agentReport, agentsGet, agentsSet, refresh, hostsList, hostsSet, hostTest, prefsGet, prefsSet, markDirty, stop };
+  return { report, agentReport, projectsReport, projectDetail, agentsGet, agentsSet, refresh, hostsList, hostsSet, hostTest, prefsGet, prefsSet, markDirty, stop };
 }

@@ -2,7 +2,7 @@ import { DASHBOARD_MAX_CARDS, DASHBOARD_MAX_PAGES } from "../shared/usage";
 import type { DashboardCard, DashboardConfig, DashboardPage, DashboardSpan } from "../shared/usage";
 
 export type Locale = "zh" | "en";
-export type PageId = "overview" | "composition" | "efficiency" | "rhythm" | "sessions" | "compare";
+export type PageId = "overview" | "projects" | "composition" | "efficiency" | "rhythm" | "sessions" | "compare";
 export type DashboardScope = "aggregate" | "agent";
 
 export type CardId =
@@ -12,6 +12,7 @@ export type CardId =
   | "anomaly"
   | "agentShare"
   | "hostCompare"
+  | "projectExplorer"
   | "tokenComposition"
   | "modelRank"
   | "projectRank"
@@ -47,10 +48,11 @@ type Copy = { zh: string; en: string };
 
 const text = (copy: Copy, locale: Locale): string => copy[locale];
 
-export const PAGE_ORDER: PageId[] = ["overview", "composition", "efficiency", "rhythm", "sessions", "compare"];
+export const PAGE_ORDER: PageId[] = ["overview", "projects", "composition", "efficiency", "rhythm", "sessions", "compare"];
 
 const PAGE_COPY: Record<PageId, { title: Copy; hint: Copy }> = {
   overview: { title: { zh: "总览", en: "Overview" }, hint: { zh: "先看总量与变化，再看去向。", en: "Totals and change first, then where they go." } },
+  projects: { title: { zh: "项目", en: "Projects" }, hint: { zh: "按项目筛选下钻，查看对话与模型切换明细。", en: "Drill down by project to view conversations and model switches." } },
   composition: { title: { zh: "构成", en: "Composition" }, hint: { zh: "Token 花在哪些 Agent、模型和项目上。", en: "Tokens by agent, model and project." } },
   efficiency: { title: { zh: "效率", en: "Efficiency" }, hint: { zh: "缓存、请求均量与成本效率。", en: "Cache, per-request size and cost efficiency." } },
   rhythm: { title: { zh: "节奏", en: "Rhythm" }, hint: { zh: "你在什么时候使用 Agent。", en: "When you use agents." } },
@@ -104,6 +106,12 @@ export const CARD_CATALOG: Record<CardId, CardMeta> = {
     category: "overview",
     span: "half",
     aggregateOnly: true,
+  },
+  projectExplorer: {
+    title: { zh: "项目与对话明细", en: "Project & conversation breakdown" },
+    description: { zh: "按时间范围列出所有项目，点进项目可看每个对话及各模型用量。", en: "All projects in range; open any project for conversation and per-model usage." },
+    category: "projects",
+    span: "full",
   },
   tokenComposition: {
     title: { zh: "Token 构成", en: "Token mix" },
@@ -345,6 +353,12 @@ export const DEFAULT_PAGES: DashboardPage[] = [
       card("overview:agents", "agentShare", "half"),
       card("overview:hosts", "hostCompare", "half"),
     ],
+  },
+  {
+    id: "projects",
+    builtin: true,
+    customized: false,
+    cards: [card("projects:explorer", "projectExplorer", "full")],
   },
   {
     id: "composition",

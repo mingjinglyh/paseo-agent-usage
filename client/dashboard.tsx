@@ -51,7 +51,8 @@ import { AvgRequestCard, CacheFlowCard, CacheHitCard, CostCard, CumulativeCard, 
 import { ActivityCard, CalendarCard, HourlyCard, PunchcardCard, TimeAgentCard, WeekdayCard } from "./views/rhythm";
 import { RecentPaceCard, RequestLogCard, RequestSizeCard, SessionDistributionCard, SessionScatterCard, SessionTableCard, SwimlaneCard, TopSessionsCard } from "./views/sessions";
 import { AgentRadarCard, BudgetCard, CoverageCard } from "./views/compare";
-import type { CardProps } from "./views/shared";
+import { ProjectExplorerCard } from "./views/projects";
+import type { CardProps, ScopeFilter } from "./views/shared";
 
 const CARD_COMPONENTS: Record<CardId, ComponentType<CardProps>> = {
   pulse: PulseCard,
@@ -60,6 +61,7 @@ const CARD_COMPONENTS: Record<CardId, ComponentType<CardProps>> = {
   anomaly: AnomalyCard,
   agentShare: AgentShareCard,
   hostCompare: HostCompareCard,
+  projectExplorer: ProjectExplorerCard,
   tokenComposition: TokenCompositionCard,
   modelRank: ModelRankCard,
   projectRank: ProjectRankCard,
@@ -95,7 +97,19 @@ const CARD_COMPONENTS: Record<CardId, ComponentType<CardProps>> = {
 type Mode = "browse" | "edit" | "pages" | "picker";
 type Persist = (next: DashboardConfig | ((current: DashboardConfig) => DashboardConfig)) => void;
 
-export function Dashboard({ data, scope, theme, compact }: { data: DashboardData; scope: DashboardScope; theme: PluginScreenProps["theme"]; compact: boolean }) {
+export function Dashboard({
+  data,
+  scope,
+  theme,
+  compact,
+  scopeFilter,
+}: {
+  data: DashboardData;
+  scope: DashboardScope;
+  theme: PluginScreenProps["theme"];
+  compact: boolean;
+  scopeFilter?: ScopeFilter;
+}) {
   const { locale, t } = useI18n();
   const prefsQuery = usePrefs(detectSystemLocale());
   const setPrefs = useSetPrefs();
@@ -135,7 +149,7 @@ export function Dashboard({ data, scope, theme, compact }: { data: DashboardData
   const active = pages.find((item) => item.page.id === activePageId) ?? pages[0] ?? null;
   const configPage = active ? config.pages.find((page) => page.id === active.page.id) ?? active.page : null;
   const cards = active ? active.cards : [];
-  const cardProps: CardProps = { data, theme, compact, locale, budgetUsd: prefs?.monthlyBudgetUsd, localAlias: prefs?.localAlias };
+  const cardProps: CardProps = { data, theme, compact, locale, budgetUsd: prefs?.monthlyBudgetUsd, localAlias: prefs?.localAlias, scopeFilter };
 
   const persist: Persist = (nextOrUpdater) => {
     const next = typeof nextOrUpdater === "function" ? nextOrUpdater(configRef.current) : nextOrUpdater;

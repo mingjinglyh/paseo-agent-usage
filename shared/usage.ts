@@ -143,10 +143,24 @@ export const agentItemSchema = z.object({
   credits: z.number(),
 });
 
+export const sessionModelBreakdownSchema = z.object({
+  agent: z.string(),
+  model: z.string(),
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  totalTokens: z.number(),
+  costUsd: z.number(),
+  costSource: costSourceSchema,
+});
+export type UsageSessionModelItem = z.infer<typeof sessionModelBreakdownSchema>;
+
 export const sessionItemSchema = z.object({
   id: z.string(),
   title: z.string(),
   agent: z.string(),
+  agents: z.array(z.string()).optional(),
   project: z.string(),
   start: z.number(),
   end: z.number(),
@@ -163,6 +177,8 @@ export const sessionItemSchema = z.object({
   cacheSavingsUsd: z.number(),
   costSource: costSourceSchema,
   credits: z.number(),
+  inRangeOnly: z.boolean().optional(),
+  models: z.array(sessionModelBreakdownSchema).optional(),
 });
 
 export const histogramBucketSchema = z.object({
@@ -459,6 +475,74 @@ export const usageUpdateCheckRpc = defineRpc({
     checkedAt: z.string(),
   }),
 });
+
+export const projectDetailModelSchema = z.object({
+  agent: z.string(),
+  model: z.string(),
+  requests: z.number(),
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  reasoning: z.number(),
+  totalTokens: z.number(),
+  costUsd: z.number(),
+  costSource: costSourceSchema,
+});
+
+export const projectSummarySchema = z.object({
+  project: z.string(),
+  requests: z.number(),
+  input: z.number(),
+  output: z.number(),
+  cacheRead: z.number(),
+  cacheWrite: z.number(),
+  reasoning: z.number(),
+  totalTokens: z.number(),
+  reportedCostUsd: z.number(),
+  estimatedCostUsd: z.number(),
+  costUsd: z.number(),
+  cacheSavingsUsd: z.number(),
+  costSource: costSourceSchema,
+  credits: z.number(),
+  sessionCount: z.number(),
+  agents: z.array(z.string()),
+  models: z.array(projectDetailModelSchema),
+});
+
+export const usageProjectsRpc = defineRpc({
+  name: "usage.projects",
+  input: z.object({
+    range: usageRangeSchema,
+    origin: z.string().optional(),
+    agent: z.string().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+  }),
+  output: z.object({
+    projects: z.array(projectSummarySchema),
+  }),
+});
+
+export const usageProjectDetailRpc = defineRpc({
+  name: "usage.project.detail",
+  input: z.object({
+    project: z.string(),
+    range: usageRangeSchema,
+    origin: z.string().optional(),
+    agent: z.string().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+  }),
+  output: z.object({
+    summary: projectSummarySchema.nullable(),
+    sessions: z.array(sessionItemSchema),
+  }),
+});
+
+export type UsageProjectSummary = z.infer<typeof projectSummarySchema>;
+export type UsageProjectModelItem = z.infer<typeof projectDetailModelSchema>;
+export type UsageProjectDetail = { summary: UsageProjectSummary | null; sessions: UsageSessionItem[] };
 
 export type UsagePrefs = z.infer<typeof usagePrefsSchema>;
 export type UsageLanguage = z.infer<typeof usageLanguageSchema>;
