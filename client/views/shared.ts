@@ -195,6 +195,10 @@ export function topSessionLabel(session: UsageSessionItem): string {
   return session.title || session.id.slice(0, 8);
 }
 
+export function sessionCacheHitText(session: Pick<UsageSessionItem, "input" | "cacheRead" | "cacheWrite">, digits = 1): string {
+  return percentText(cacheHitRate(session), digits);
+}
+
 export function hitOf(totals: UsageTotals): number | null {
   return cacheHitRate(totals);
 }

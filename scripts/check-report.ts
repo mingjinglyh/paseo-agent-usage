@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { buildAgentReport, buildReport } from "../server/report";
+import { loadPaseoTitles } from "../server/scan/paseo-titles";
 import type { ScanState, UsageBucket } from "../server/scan/state";
 import { STATE_VERSION } from "../server/scan/state";
+import { sessionCacheHitText } from "../client/views/shared";
 
 const now = new Date();
 const dateKey = (date: Date): string => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -76,4 +81,86 @@ assert.equal(agent.sessionCount, 1);
 assert.equal(agent.sessionStats.count, 1);
 assert.equal(agent.series.length, 7);
 
-console.log("report checks passed");
+async function checkPaseoTitlesAndCacheRate(): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "agent-usage-paseo-titles-"));
+  try {
+    const wsDir = join(root, "workspace-a");
+    await mkdir(wsDir, { recursive: true });
+    await writeFile(
+      join(wsDir, "agent-1.json"),
+      JSON.stringify({
+        id: "agent-1",
+        provider: "antigravity",
+        title: "Paseo Agy Title",
+        updatedAt: "2026-12-10T10:00:00.000Z",
+        persistence: {
+          provider: "antigravity",
+          sessionId: 'plugin:{"version":1,"data":{"sessionId":"agy-sess-1"}}',
+        },
+      }),
+    );
+    await writeFile(
+      join(wsDir, "agent-2.json"),
+      JSON.stringify({
+        id: "agent-2",
+        provider: "claude",
+        title: "Paseo Claude Title",
+        updatedAt: "2026-12-10T11:00:00.000Z",
+        persistence: {
+          provider: "claude",
+          nativeHandle: "s-legacy",
+        },
+      }),
+    );
+
+    const titles = await loadPaseoTitles(root);
+    assert.equal(titles.get("agy", "agy-sess-1"), "Paseo Agy Title");
+    assert.equal(titles.get("claude", "s-legacy"), "Paseo Claude Title");
+
+    const localAndRemoteState: ScanState = {
+      ...state,
+      sessions: {
+        ...state.sessions,
+        "agy\u0001agy-sess-1": { s: sessionStart + 2000, e: sessionStart + 20_000, r: 2, i: 100, o: 50, cr: 900, cw: 0, rz: 0, cost: 0, credits: 0, p: "project-a" },
+        "claude\u0001s-machine": { s: sessionStart + 3000, e: sessionStart + 15_000, r: 1, i: 50, o: 10, cr: 50, cw: 0, rz: 0, cost: 0, credits: 0, p: "project-a", title: "<system-reminder> hidden" },
+      },
+      hosts: {
+        "remote-host": {
+          target: "user@example.com",
+          buckets: {},
+          recent: {},
+          sessions: {
+            "claude\u0001s-legacy": { s: sessionStart + 4000, e: sessionStart + 12_000, r: 1, i: 10, o: 5, cr: 90, cw: 0, rz: 0, cost: 0, credits: 0, p: "remote-proj", title: "Remote Native Title" },
+          },
+          lastPullAt: now.getTime(),
+          lastAttemptAt: now.getTime(),
+          lastError: null,
+          node: "v22.0.0",
+          generatedAt: now.getTime(),
+        },
+      },
+    };
+    const allEnabled = new Set(["claude", "codex", "opencode", "pi", "agy"]);
+    const withTitles = buildReport(localAndRemoteState, "7d", { scanning: false, done: 0, total: 0 }, [], undefined, allEnabled, null, "day", undefined, titles);
+    const localAgy = withTitles.sessionStats.top.find((item) => item.id === "agy-sess-1");
+    assert.equal(localAgy?.title, "Paseo Agy Title");
+    assert.equal(sessionCacheHitText(localAgy!), "90.0%");
+    const localClaude = withTitles.sessionStats.top.find((item) => item.id === "s-legacy" && item.project === "project-a");
+    assert.equal(localClaude?.title, "Paseo Claude Title");
+    const remoteClaude = withTitles.sessionStats.top.find((item) => item.id === "s-legacy" && item.project === "remote-proj");
+    assert.equal(remoteClaude?.title, "Remote Native Title", "remote sessions must not use local Paseo titles");
+    const machineFiltered = withTitles.sessionStats.top.find((item) => item.id === "s-machine");
+    assert.equal(machineFiltered?.title, "", "system-reminder titles must be suppressed");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+void checkPaseoTitlesAndCacheRate()
+  .then(() => {
+    console.log("report checks passed");
+  })
+  .catch((error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

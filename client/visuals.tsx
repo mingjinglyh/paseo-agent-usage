@@ -1065,7 +1065,7 @@ export function Swimlane({ theme, sessions, compact = false, locale }: { theme: 
                 return (
                   <View
                     key={session.id}
-                    accessibilityLabel={`${session.project} ${formatDuration(session.durationMs)} ${session.tokens}`}
+                    accessibilityLabel={`${session.title || session.project} ${formatDuration(session.durationMs)} ${session.tokens}`}
                     style={{
                       position: "absolute",
                       left: `${left}%`,

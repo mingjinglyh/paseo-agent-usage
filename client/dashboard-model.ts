@@ -261,7 +261,7 @@ export const CARD_CATALOG: Record<CardId, CardMeta> = {
   },
   sessionTable: {
     title: { zh: "会话明细", en: "Session list" },
-    description: { zh: "按会话列出时间、项目、请求、Token 与时长，分页查看。", en: "Sessions with time, project, requests, tokens and duration, with paging." },
+    description: { zh: "按会话列出时间、项目、请求、缓存率、Token 与时长，分页查看。", en: "Sessions with time, project, requests, cache hit rate, tokens and duration, with paging." },
     category: "sessions",
     span: "full",
   },

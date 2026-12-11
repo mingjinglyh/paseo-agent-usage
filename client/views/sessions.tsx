@@ -3,7 +3,7 @@ import { Pressable, Text, View } from "react-native";
 import { agentColor, agentShort, COST_COLOR, TOKEN_COLORS } from "../agents";
 import { formatCount, formatDurationMs, formatTokens, formatUsd, shortProject } from "../format";
 import { Empty, Histogram, MetricSwitch, ScatterPlot, Swimlane, TrendChart } from "../visuals";
-import { formatBucket, pick, sum, topSessionLabel, type CardProps } from "./shared";
+import { formatBucket, pick, sessionCacheHitText, sum, topSessionLabel, type CardProps } from "./shared";
 
 export function SessionScatterCard({ data, theme, locale }: CardProps) {
   const sessions = data.sessionStats.scatter;
@@ -15,7 +15,7 @@ export function SessionScatterCard({ data, theme, locale }: CardProps) {
     y: Math.max(0, session.tokens),
     size: 2 + Math.sqrt(session.requests / maxRequests) * 5,
     color: agentColor(session.agent),
-    label: session.project,
+    label: session.title || session.project,
   }));
   const agents = [...new Set(sessions.map((session) => session.agent))];
   return (
@@ -103,6 +103,13 @@ export function TopSessionsCard({ data, theme, locale }: CardProps) {
               shortProject(session.project),
               formatDurationMs(session.durationMs),
               `${formatCount(session.requests)} ${pick(locale, "次", "req")}`,
+            ].join(" · ")}
+            {" · "}
+            <Text style={{ color: TOKEN_COLORS.cacheRead, fontWeight: "600", fontVariant: ["tabular-nums"] }}>
+              {`${pick(locale, "缓存", "Cache")} ${sessionCacheHitText(session)}`}
+            </Text>
+            {" · "}
+            {[
               session.costSource === "unpriced" ? pick(locale, "未定价", "Unpriced") : formatUsd(session.costUsd),
               agentShort(session.agent),
             ].join(" · ")}
@@ -203,6 +210,7 @@ export function SessionTableCard({ data, theme, locale }: CardProps) {
         <Text style={{ width: 74, fontSize: 9, color: theme.colors.foregroundMuted }}>{pick(locale, "时间", "Time")}</Text>
         <Text style={{ flex: 1, fontSize: 9, color: theme.colors.foregroundMuted }}>{pick(locale, "会话 / 项目", "Session / project")}</Text>
         <Text style={{ width: 52, textAlign: "right", fontSize: 9, color: theme.colors.foregroundMuted }}>{pick(locale, "请求", "Req")}</Text>
+        <Text style={{ width: 52, textAlign: "right", fontSize: 9, color: theme.colors.foregroundMuted }}>{pick(locale, "缓存", "Cache")}</Text>
         <Text style={{ width: 58, textAlign: "right", fontSize: 9, color: theme.colors.foregroundMuted }}>{pick(locale, "Token", "Token")}</Text>
         <Text style={{ width: 48, textAlign: "right", fontSize: 9, color: theme.colors.foregroundMuted }}>{pick(locale, "时长", "Time")}</Text>
       </View>
@@ -216,6 +224,7 @@ export function SessionTableCard({ data, theme, locale }: CardProps) {
             </Text>
           </View>
           <Text style={{ width: 52, textAlign: "right", fontSize: 10, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] }}>{formatCount(session.requests)}</Text>
+          <Text style={{ width: 52, textAlign: "right", fontSize: 10, color: TOKEN_COLORS.cacheRead, fontWeight: "600", fontVariant: ["tabular-nums"] }}>{sessionCacheHitText(session)}</Text>
           <Text style={{ width: 58, textAlign: "right", fontSize: 10, color: theme.colors.foreground, fontVariant: ["tabular-nums"] }}>{formatTokens(session.totalTokens)}</Text>
           <Text style={{ width: 48, textAlign: "right", fontSize: 9, color: theme.colors.foregroundMuted }}>{formatDurationMs(session.durationMs)}</Text>
         </View>

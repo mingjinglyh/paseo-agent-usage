@@ -17,7 +17,8 @@ import type {
 } from "../shared/usage";
 import { AGENT_IDS, AGENT_LABELS } from "../shared/usage";
 import type { CallRecord, ScanState, SessionEntry, UsageBucket } from "./scan/state";
-import { localHourKey } from "./scan/util";
+import type { PaseoTitleIndex } from "./scan/paseo-titles";
+import { localHourKey, MACHINE_LABEL } from "./scan/util";
 
 const HARNESS_ORDER = AGENT_IDS;
 const HARNESS_LABELS = AGENT_LABELS;
@@ -673,6 +674,7 @@ function collectSessions(
     enabled?: ReadonlySet<string>;
     agent?: string | null;
     customPrices?: readonly CustomModelPrice[];
+    paseoTitles?: PaseoTitleIndex;
   },
 ): CollectedSession[] {
   const matched: CollectedSession[] = [];
@@ -690,11 +692,13 @@ function collectSessions(
       if (entry.s < options.startMs || entry.s > options.endMs) continue;
       const durationMs = Math.max(0, entry.e - entry.s);
       const priced = priceSessionEntry(entry, options.customPrices);
+      const fallbackTitle = typeof entry.title === "string" && !MACHINE_LABEL.test(entry.title.trim()) ? entry.title : "";
+      const title = (source.id === "local" ? options.paseoTitles?.get(harness, sid) : undefined) || fallbackTitle;
       matched.push({
         agent: harness,
         item: {
           id: sid,
-          title: typeof entry.title === "string" ? entry.title : "",
+          title,
           agent: harness,
           project: entry.p,
           start: round0(entry.s),
@@ -734,6 +738,7 @@ function sessionStatsOf(sessions: readonly CollectedSession[]): UsageSessionStat
     .slice(0, MAX_SCATTER)
     .map(({ agent, item }) => ({
       id: item.id,
+      ...(item.title ? { title: item.title } : {}),
       agent,
       project: item.project,
       start: item.start,
@@ -900,6 +905,7 @@ export function buildReport(
   custom?: { from?: string; to?: string } | null,
   granularity: UsageGranularity = "day",
   customModelPrices?: readonly CustomModelPrice[],
+  paseoTitles?: PaseoTitleIndex,
 ): UsageReport {
   const now = new Date();
   const plan = buildPlan(range, granularity, now, custom);
@@ -1047,6 +1053,7 @@ export function buildReport(
     origin: originFilter,
     enabled: enabledHarnesses,
     customPrices: customModelPrices,
+    paseoTitles,
   });
   const sessionStats = sessionStatsOf(selectedSessions);
   const requestStats = requestStatsOf(
@@ -1173,6 +1180,7 @@ export function buildAgentReport(
   custom?: { from?: string; to?: string } | null,
   granularity: UsageGranularity = "day",
   customModelPrices?: readonly CustomModelPrice[],
+  paseoTitles?: PaseoTitleIndex,
 ): UsageAgentReport {
   const now = new Date();
   const win = rangeWindow(range, now, custom);
@@ -1315,6 +1323,7 @@ export function buildAgentReport(
         enabled: enabledHarnesses,
         agent,
         customPrices: customModelPrices,
+        paseoTitles,
       })
     : [];
   const sessionStats = sessionStatsOf(matchedSessions);

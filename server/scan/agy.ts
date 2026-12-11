@@ -18,7 +18,7 @@ import {
   type SessionEntry,
   type UsageBucket,
 } from "./state";
-import { localHourKey } from "./util";
+import { clipTitle, localHourKey, MACHINE_LABEL } from "./util";
 
 export const AGY = "agy";
 
@@ -111,38 +111,55 @@ function readGeneration(blob: unknown) {
   return { firstStep, model, tokens };
 }
 
-function readProjects(sqlite: Sqlite, root: string): Map<string, string> {
-  const projects = new Map<string, string>();
+interface AgySummary {
+  project: string;
+  title: string;
+}
+
+function readSummaries(sqlite: Sqlite, root: string): Map<string, AgySummary> {
+  const summaries = new Map<string, AgySummary>();
   let db: Database | undefined;
   try {
     db = new sqlite.DatabaseSync(join(root, "conversation_summaries.db"), { readOnly: true });
-    const rows = db.prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries").all();
-    for (const row of rows as { conversation_id: string; workspace_uris: string }[]) {
+    const columns = db.prepare("PRAGMA table_info(conversation_summaries)").all() as Array<{ name?: unknown }>;
+    const hasTitle = columns.some((column) => column.name === "title");
+    const query = hasTitle
+      ? "SELECT conversation_id, workspace_uris, title FROM conversation_summaries"
+      : "SELECT conversation_id, workspace_uris FROM conversation_summaries";
+    const rows = db.prepare(query).all();
+    for (const row of rows as Array<{ conversation_id: string; workspace_uris: string; title?: unknown }>) {
+      let project = "";
       let uris: unknown;
       try {
         uris = JSON.parse(row.workspace_uris);
       } catch {
-        continue;
+        uris = null;
       }
-      if (!Array.isArray(uris)) continue;
-      for (const uri of uris) {
-        if (typeof uri !== "string" || !uri.startsWith("file:")) continue;
-        try {
-          const project = fileURLToPath(uri);
-          if (project === "/" || /^[a-z]:[\\/]$/i.test(project) || project.includes("\u0001")) continue;
-          projects.set(row.conversation_id, project);
-          break;
-        } catch {
-          // Ignore workspace URIs that cannot be mapped to a local path.
+      if (Array.isArray(uris)) {
+        for (const uri of uris) {
+          if (typeof uri !== "string" || !uri.startsWith("file:")) continue;
+          try {
+            const candidate = fileURLToPath(uri);
+            if (candidate === "/" || /^[a-z]:[\\/]$/i.test(candidate) || candidate.includes("\u0001")) continue;
+            project = candidate;
+            break;
+          } catch {
+            // Ignore workspace URIs that cannot be mapped to a local path.
+          }
         }
+      }
+      const rawTitle = typeof row.title === "string" ? row.title.trim() : "";
+      const title = rawTitle && !MACHINE_LABEL.test(rawTitle) ? clipTitle(rawTitle) : "";
+      if (project || title) {
+        summaries.set(row.conversation_id, { project, title });
       }
     }
   } catch {
-    // Workspace labels are optional even when the summary index is unavailable.
+    // Workspace labels and summary titles are optional even when the summary index is unavailable.
   } finally {
     db?.close();
   }
-  return projects;
+  return summaries;
 }
 
 function readConversation(
@@ -211,7 +228,7 @@ export async function scanAgy(
     return;
   }
 
-  const projects = readProjects(sqlite, root);
+  const summaries = readSummaries(sqlite, root);
   const freshBySid = new Map<string, AgyConversationArchive>();
   const presentOnDisk = new Set<string>();
   const unreadableOnDisk = new Set<string>();
@@ -235,7 +252,9 @@ export async function scanAgy(
   for (const { sid, name } of dbEntries) {
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (shouldStop()) return;
-    const project = projects.get(sid) ?? "";
+    const summary = summaries.get(sid);
+    const project = summary?.project ?? "";
+    const title = summary?.title || undefined;
     const file = join(directory, name);
     let parsed: { calls: CallRecord[]; keys: string[] };
     try {
@@ -258,7 +277,7 @@ export async function scanAgy(
       for (const call of calls) {
         const delta = { ...call, r: 1, model: call.m };
         addBucket(convBuckets, localHourKey(call.t), AGY, call.m, project, delta);
-        applySession(convSessions, AGY, sid, delta);
+        applySession(convSessions, AGY, sid, { ...delta, title });
       }
       const session = convSessions[`${AGY}\u0001${sid}`];
       const conv: AgyConversationArchive = session ? { buckets: convBuckets, session } : { buckets: convBuckets };

@@ -164,6 +164,38 @@ async function check(): Promise<void> {
     } finally {
       await rm(dedupRoot, { recursive: true, force: true });
     }
+
+    // conversation_summaries.db with a `title` column must populate session.title
+    const titledRoot = await mkdtemp(join(tmpdir(), "agent-usage-agy-title-"));
+    try {
+      const titledDir = join(titledRoot, "conversations");
+      await mkdir(titledDir);
+      const convId = "dddddddd-0000-0000-0000-000000000004";
+      const summaryDb = new sqlite.DatabaseSync(join(titledRoot, "conversation_summaries.db"));
+      try {
+        summaryDb.exec("CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT, title TEXT)");
+        summaryDb.prepare("INSERT INTO conversation_summaries VALUES (?, ?, ?)").all(
+          convId,
+          JSON.stringify([pathToFileURL(join(titledRoot, "acme-project")).href]),
+          "Example summary title",
+        );
+      } finally {
+        summaryDb.close();
+      }
+      const convDb = new sqlite.DatabaseSync(join(titledDir, `${convId}.db`));
+      try {
+        convDb.exec("CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB); CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB)");
+        convDb.prepare("INSERT INTO steps VALUES (1, 15, ?)").all(metadata);
+        convDb.prepare("INSERT INTO gen_metadata VALUES (0, ?)").all(generation(40, 8, 100, 5));
+      } finally {
+        convDb.close();
+      }
+      const titledState = emptyState();
+      await scanAgy(titledState, () => false, titledRoot);
+      assert.equal(titledState.sessions[`agy\u0001${convId}`]?.title, "Example summary title");
+    } finally {
+      await rm(titledRoot, { recursive: true, force: true });
+    }
     console.log("agy scan checks passed");
   } finally {
     await rm(root, { recursive: true, force: true });

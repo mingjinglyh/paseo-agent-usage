@@ -15,7 +15,7 @@ export function clipTitle(text: unknown): string {
 }
 
 /** Rollout/system-injected text that must never become the session label. */
-export const MACHINE_LABEL = /^(# AGENTS\.md|<environment_context|<user_instructions|<permissions|<chat-history-summary|<paseo-system|<paseo-agent|this session is being continued|caveat: the messages below)/i;
+export const MACHINE_LABEL = /^(# AGENTS\.md|<environment_context|<user_instructions|<permissions|<chat-history-summary|<paseo-system|<paseo-agent|<system-reminder|this session is being continued|caveat: the messages below)/i;
 
 /** Pulls the first text out of a message `content` (string or block array).
  *  Covers both `type:"text"` (claude/pi) and `type:"input_text"` (codex). */

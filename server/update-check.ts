@@ -1,10 +1,8 @@
 import { PLUGIN_VERSION } from "../shared/version";
 import { st } from "./i18n";
 
-const RECORD_RAW = "https://raw.githubusercontent.com/getpaseo/plugins/main/plugins/casonmo/agent-usage.json";
-const RECORD_API = "https://api.github.com/repos/getpaseo/plugins/contents/plugins/casonmo/agent-usage.json";
-const REPO_RAW = "https://raw.githubusercontent.com/CasonMo/paseo-agent-usage";
-const REPO_API = "https://api.github.com/repos/CasonMo/paseo-agent-usage/contents";
+const REPO_RAW = "https://raw.githubusercontent.com/mingjinglyh/paseo-agent-usage";
+const REPO_API = "https://api.github.com/repos/mingjinglyh/paseo-agent-usage";
 const CACHE_TTL_MS = 3_600_000;
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -64,23 +62,21 @@ async function fetchFirst(candidates: Array<{ url: string; accept?: string }>): 
   throw lastError instanceof Error ? lastError : new Error(st("更新检查请求失败", "Update check request failed"));
 }
 
-/** 读取 registry 记录（pin commit）→ 读取该 commit 的 package.json 版本 → 与本地版本比较 */
+/** 读取 fork 仓库 main 分支 commit 与 package.json 版本并与本地版本比较 */
 export async function checkForUpdate(): Promise<UpdateCheckResult> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.result;
-  const recordText = await fetchFirst([
-    { url: RECORD_RAW },
-    { url: RECORD_API, accept: "application/vnd.github.raw" },
-  ]);
-  const record = JSON.parse(recordText) as { artifact?: { commit?: unknown } };
-  const commit = typeof record.artifact?.commit === "string" ? record.artifact.commit : "";
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(st("registry 记录缺少有效的 commit pin", "The registry record has no valid commit pin"));
-  const packageText = await fetchFirst([
-    { url: `${REPO_RAW}/${commit}/package.json` },
-    { url: `${REPO_API}/package.json?ref=${commit}`, accept: "application/vnd.github.raw" },
+  const [packageText, commitText] = await Promise.all([
+    fetchFirst([
+      { url: `${REPO_RAW}/main/package.json` },
+      { url: `${REPO_API}/contents/package.json?ref=main`, accept: "application/vnd.github.raw" },
+    ]),
+    fetchFirst([{ url: `${REPO_API}/commits/main` }]).catch(() => "{}"),
   ]);
   const pkg = JSON.parse(packageText) as { version?: unknown };
   const latestVersion = typeof pkg.version === "string" ? pkg.version : "";
   if (latestVersion.length === 0) throw new Error(st("pinned package.json 缺少版本号", "The pinned package.json has no version"));
+  const commitObj = JSON.parse(commitText) as { sha?: unknown };
+  const commit = typeof commitObj.sha === "string" ? commitObj.sha : "";
   const result: UpdateCheckResult = {
     currentVersion: PLUGIN_VERSION,
     latestVersion,

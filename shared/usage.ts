@@ -173,6 +173,7 @@ export const histogramBucketSchema = z.object({
 
 export const sessionScatterPointSchema = z.object({
   id: z.string(),
+  title: z.string().optional(),
   agent: z.string(),
   project: z.string(),
   start: z.number(),

@@ -29,7 +29,7 @@ function clipTitle(text) {
   const chars = [...clean];
   return chars.length > 60 ? \`\${chars.slice(0, 60).join("")}\\u2026\` : clean;
 }
-var MACHINE_LABEL = /^(# AGENTS\\.md|<environment_context|<user_instructions|<permissions|<chat-history-summary|<paseo-system|<paseo-agent|this session is being continued|caveat: the messages below)/i;
+var MACHINE_LABEL = /^(# AGENTS\\.md|<environment_context|<user_instructions|<permissions|<chat-history-summary|<paseo-system|<paseo-agent|<system-reminder|this session is being continued|caveat: the messages below)/i;
 function firstMessageText(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -1621,36 +1621,46 @@ function readGeneration(blob) {
   const model = /^[a-z0-9][a-z0-9_.:/-]*$/i.test(decoded) ? decoded : "unknown";
   return { firstStep, model, tokens };
 }
-function readProjects(sqlite, root) {
-  const projects = /* @__PURE__ */ new Map();
+function readSummaries(sqlite, root) {
+  const summaries = /* @__PURE__ */ new Map();
   let db;
   try {
     db = new sqlite.DatabaseSync((0, import_node_path8.join)(root, "conversation_summaries.db"), { readOnly: true });
-    const rows = db.prepare("SELECT conversation_id, workspace_uris FROM conversation_summaries").all();
+    const columns = db.prepare("PRAGMA table_info(conversation_summaries)").all();
+    const hasTitle = columns.some((column) => column.name === "title");
+    const query = hasTitle ? "SELECT conversation_id, workspace_uris, title FROM conversation_summaries" : "SELECT conversation_id, workspace_uris FROM conversation_summaries";
+    const rows = db.prepare(query).all();
     for (const row of rows) {
+      let project = "";
       let uris;
       try {
         uris = JSON.parse(row.workspace_uris);
       } catch {
-        continue;
+        uris = null;
       }
-      if (!Array.isArray(uris)) continue;
-      for (const uri of uris) {
-        if (typeof uri !== "string" || !uri.startsWith("file:")) continue;
-        try {
-          const project = (0, import_node_url.fileURLToPath)(uri);
-          if (project === "/" || /^[a-z]:[\\\\/]$/i.test(project) || project.includes("")) continue;
-          projects.set(row.conversation_id, project);
-          break;
-        } catch {
+      if (Array.isArray(uris)) {
+        for (const uri of uris) {
+          if (typeof uri !== "string" || !uri.startsWith("file:")) continue;
+          try {
+            const candidate = (0, import_node_url.fileURLToPath)(uri);
+            if (candidate === "/" || /^[a-z]:[\\\\/]$/i.test(candidate) || candidate.includes("")) continue;
+            project = candidate;
+            break;
+          } catch {
+          }
         }
+      }
+      const rawTitle = typeof row.title === "string" ? row.title.trim() : "";
+      const title = rawTitle && !MACHINE_LABEL.test(rawTitle) ? clipTitle(rawTitle) : "";
+      if (project || title) {
+        summaries.set(row.conversation_id, { project, title });
       }
     }
   } catch {
   } finally {
     db == null ? void 0 : db.close();
   }
-  return projects;
+  return summaries;
 }
 function readConversation(sqlite, file, sid, project, replayed) {
   const db = new sqlite.DatabaseSync(file, { readOnly: true });
@@ -1702,7 +1712,7 @@ async function scanAgy(state, shouldStop, root = (0, import_node_path8.join)((0,
     (_b = state.recent)[AGY] ?? (_b[AGY] = []);
     return;
   }
-  const projects = readProjects(sqlite, root);
+  const summaries = readSummaries(sqlite, root);
   const freshBySid = /* @__PURE__ */ new Map();
   const presentOnDisk = /* @__PURE__ */ new Set();
   const unreadableOnDisk = /* @__PURE__ */ new Set();
@@ -1724,7 +1734,9 @@ async function scanAgy(state, shouldStop, root = (0, import_node_path8.join)((0,
   for (const { sid, name } of dbEntries) {
     await new Promise((resolve2) => (0, import_node_timers.setImmediate)(resolve2));
     if (shouldStop()) return;
-    const project = projects.get(sid) ?? "";
+    const summary = summaries.get(sid);
+    const project = (summary == null ? void 0 : summary.project) ?? "";
+    const title = (summary == null ? void 0 : summary.title) || void 0;
     const file = (0, import_node_path8.join)(directory, name);
     let parsed;
     try {
@@ -1747,7 +1759,7 @@ async function scanAgy(state, shouldStop, root = (0, import_node_path8.join)((0,
       for (const call of calls) {
         const delta = { ...call, r: 1, model: call.m };
         addBucket(convBuckets, localHourKey(call.t), AGY, call.m, project, delta);
-        applySession(convSessions, AGY, sid, delta);
+        applySession(convSessions, AGY, sid, { ...delta, title });
       }
       const session = convSessions[\`\${AGY}\${sid}\`];
       const conv = session ? { buckets: convBuckets, session } : { buckets: convBuckets };

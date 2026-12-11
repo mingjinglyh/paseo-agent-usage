@@ -8,6 +8,7 @@ import { setServerLocale, st } from "./i18n";
 import { applyHostForms, readHostsFile, writeHostsFile } from "./remote/hosts-file";
 import { pullHost, testHost, type HostConfig } from "./remote/ssh";
 import { AGY } from "./scan/agy";
+import { loadPaseoTitles, type PaseoTitleIndex } from "./scan/paseo-titles";
 import { scanAll } from "./scan/scanner";
 import { emptyState, loadState, pluginDataDir, pruneArchivedHistory, sanitizeBuckets as sanitizeStateBuckets, sanitizeSessions as sanitizeStateSessions, saveState, type CallRecord, type RemoteHostState, type ScanState } from "./scan/state";
 import { num } from "./scan/util";
@@ -174,6 +175,9 @@ export function createUsageService(): UsageService {
   let hostConfigsAt = 0;
   let agentsConfig: Record<string, boolean> = defaultAgentsConfig();
   let agentsConfigAt = 0;
+  let paseoTitles: PaseoTitleIndex | undefined;
+  let paseoTitlesAt = 0;
+  let paseoTitlesRead: Promise<PaseoTitleIndex> | null = null;
   const pullingHosts = new Set<string>();
 
   const loaded = loadState(dir)
@@ -183,6 +187,22 @@ export function createUsageService(): UsageService {
     .catch((error) => {
       console.error("[agent-usage] state load failed", error);
     });
+
+  async function refreshPaseoTitles(force: boolean): Promise<PaseoTitleIndex> {
+    if (!force && paseoTitles && Date.now() - paseoTitlesAt < 15_000) return paseoTitles;
+    if (paseoTitlesRead) return paseoTitlesRead;
+    paseoTitlesRead = loadPaseoTitles()
+      .then((index) => {
+        paseoTitles = index;
+        paseoTitlesAt = Date.now();
+        return index;
+      })
+      .catch(() => paseoTitles ?? { get: () => undefined })
+      .finally(() => {
+        paseoTitlesRead = null;
+      });
+    return paseoTitlesRead;
+  }
 
   async function refreshAgentsConfig(force: boolean): Promise<Record<string, boolean>> {
     if (!force && Date.now() - agentsConfigAt < 60_000) return agentsConfig;
@@ -452,6 +472,7 @@ export function createUsageService(): UsageService {
     await refreshHostConfigs(false);
     await refreshAgentsConfig(false);
     await refreshPrefs(false);
+    const titles = await refreshPaseoTitles(false);
     if (!state.meta.lastScanAt && !scanning) schedule(0);
     else if (dirty && !scanning) schedule(2_000);
     return buildReport(
@@ -464,6 +485,7 @@ export function createUsageService(): UsageService {
       custom,
       granularity ?? "day",
       prefs.customModelPrices,
+      titles,
     );
   }
 
@@ -471,6 +493,7 @@ export function createUsageService(): UsageService {
     await loaded;
     await refreshAgentsConfig(false);
     await refreshPrefs(false);
+    const titles = await refreshPaseoTitles(false);
     if (dirty && !scanning) schedule(2_000);
     return buildAgentReport(
       state,
@@ -481,6 +504,7 @@ export function createUsageService(): UsageService {
       custom,
       granularity ?? "day",
       prefs.customModelPrices,
+      titles,
     );
   }
 
@@ -607,6 +631,7 @@ export function createUsageService(): UsageService {
   }
 
   async function refresh(): Promise<{ started: boolean }> {
+    paseoTitlesAt = 0;
     const started = await startScan(true);
     void pullHosts(true);
     return { started };
@@ -614,6 +639,7 @@ export function createUsageService(): UsageService {
 
   function markDirty(): void {
     dirty = true;
+    paseoTitlesAt = 0;
     if (!scanning) schedule(4_000);
   }
 
