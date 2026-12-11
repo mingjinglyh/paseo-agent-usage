@@ -98,6 +98,13 @@ async function checkPaseoTitlesAndCacheRate(): Promise<void> {
           provider: "antigravity",
           sessionId: 'plugin:{"version":1,"data":{"sessionId":"agy-sess-1"}}',
         },
+        previousSessions: [
+          {
+            provider: "claude",
+            sessionId: "claude-prev-1",
+            nativeHandle: "claude-prev-1",
+          },
+        ],
       }),
     );
     await writeFile(
@@ -116,6 +123,7 @@ async function checkPaseoTitlesAndCacheRate(): Promise<void> {
 
     const titles = await loadPaseoTitles(root);
     assert.equal(titles.get("agy", "agy-sess-1"), "Paseo Agy Title");
+    assert.equal(titles.get("claude", "claude-prev-1"), "Paseo Agy Title");
     assert.equal(titles.get("claude", "s-legacy"), "Paseo Claude Title");
 
     const localAndRemoteState: ScanState = {

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { formatCount, formatTokens } from "../client/format";
+import { setLanguageMode } from "../client/i18n";
 import {
   addCard,
   addPage,
@@ -63,5 +65,18 @@ assert.deepEqual(splitRows(sanitized.pages[0]!.cards.slice(0, 5), false).map((ro
 assert.equal(visiblePageCards(sanitized.pages[0]!, "agent").length, 4);
 assert.equal(resetAll(sanitized).pages.length, 6);
 assert.equal(splitRows(sanitized.pages[0]!.cards, true).every((row) => row.length === 1), true);
+
+setLanguageMode("zh");
+assert.equal(formatTokens(9_500), "9500");
+assert.equal(formatTokens(10_000), "1万");
+assert.equal(formatTokens(352_000), "35.2万");
+assert.equal(formatTokens(2_530_000), "2.53百万");
+assert.equal(formatTokens(42_840_000), "4.28千万");
+assert.equal(formatTokens(125_870_000), "1.26亿");
+assert.equal(formatCount(1_600), "1600");
+assert.equal(formatCount(12_000), "1.2万");
+setLanguageMode("en");
+assert.equal(formatTokens(125_870_000), "125.87M");
+setLanguageMode("auto");
 
 console.log("dashboard checks passed");

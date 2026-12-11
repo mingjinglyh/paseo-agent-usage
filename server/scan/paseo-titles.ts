@@ -41,21 +41,45 @@ function unwrapSessionId(raw: unknown): string {
   return trimmed;
 }
 
-function collectCandidateIds(record: Record<string, unknown>): string[] {
-  const persistence = record.persistence && typeof record.persistence === "object"
-    ? (record.persistence as Record<string, unknown>)
-    : null;
-  const metadata = persistence?.metadata && typeof persistence.metadata === "object"
-    ? (persistence.metadata as Record<string, unknown>)
-    : null;
-  const candidates = [
-    unwrapSessionId(persistence?.nativeHandle),
-    unwrapSessionId(persistence?.sessionId),
-    unwrapSessionId(metadata?.threadId),
-    unwrapSessionId(record.sessionId),
-    unwrapSessionId(record.id),
-  ];
-  return [...new Set(candidates.filter(Boolean))];
+function normalizeHarness(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const provider = raw.trim().toLowerCase();
+  return PROVIDER_TO_HARNESS[provider] ?? provider;
+}
+
+function collectPersistenceTargets(record: Record<string, unknown>, fallbackHarness: string): Array<{ harness: string; sid: string; priority: number }> {
+  const targets: Array<{ harness: string; sid: string; priority: number }> = [];
+  const pushId = (harness: string, rawId: unknown, priority: number) => {
+    const sid = unwrapSessionId(rawId);
+    if (sid) targets.push({ harness, sid, priority });
+  };
+
+  const visitPersistence = (node: unknown, priority: number) => {
+    if (!node || typeof node !== "object") return;
+    const persistence = node as Record<string, unknown>;
+    const harness = normalizeHarness(persistence.provider) || fallbackHarness;
+    const metadata = persistence.metadata && typeof persistence.metadata === "object"
+      ? (persistence.metadata as Record<string, unknown>)
+      : null;
+    const pluginData = metadata?.pluginProviderPersistence && typeof metadata.pluginProviderPersistence === "object"
+      ? ((metadata.pluginProviderPersistence as Record<string, unknown>).data as Record<string, unknown> | undefined)
+      : null;
+    pushId(harness, persistence.nativeHandle, priority);
+    pushId(harness, persistence.sessionId, priority);
+    pushId(harness, metadata?.threadId, priority);
+    pushId(harness, pluginData?.sessionId, priority);
+  };
+
+  visitPersistence(record.persistence, 1);
+  if (Array.isArray(record.previousSessions)) {
+    for (const prev of record.previousSessions) {
+      visitPersistence(prev, 0);
+    }
+  }
+  pushId(fallbackHarness, record.sessionId, 1);
+  pushId(fallbackHarness, record.id, 1);
+
+  return targets;
 }
 
 function recordTimestamp(record: Record<string, unknown>): number {
@@ -71,12 +95,13 @@ function recordTimestamp(record: Record<string, unknown>): number {
 interface TitleEntry {
   title: string;
   ts: number;
+  priority: number;
 }
 
-function putEntry(map: Map<string, TitleEntry>, key: string, title: string, ts: number): void {
+function putEntry(map: Map<string, TitleEntry>, key: string, title: string, ts: number, priority: number): void {
   const prev = map.get(key);
-  if (!prev || ts >= prev.ts) {
-    map.set(key, { title, ts });
+  if (!prev || ts > prev.ts || (ts === prev.ts && priority >= prev.priority)) {
+    map.set(key, { title, ts, priority });
   }
 }
 
@@ -128,12 +153,11 @@ export async function loadPaseoTitles(
       }
       const title = cleanTitle(record.title);
       if (!title) return;
-      const provider = typeof record.provider === "string" ? record.provider.trim().toLowerCase() : "";
-      const harness = PROVIDER_TO_HARNESS[provider] ?? provider;
+      const fallbackHarness = normalizeHarness(record.provider);
       const ts = recordTimestamp(record);
-      for (const sid of collectCandidateIds(record)) {
-        if (harness) putEntry(byHarnessSid, `${harness}\u0001${sid}`, title, ts);
-        putEntry(bySid, sid, title, ts);
+      for (const { harness, sid, priority } of collectPersistenceTargets(record, fallbackHarness)) {
+        if (harness) putEntry(byHarnessSid, `${harness}\u0001${sid}`, title, ts, priority);
+        putEntry(bySid, sid, title, ts, priority);
       }
     }),
   );

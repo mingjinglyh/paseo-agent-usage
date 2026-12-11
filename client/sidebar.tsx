@@ -5,10 +5,12 @@ import { COST_COLOR, TOKEN_COLORS } from "./agents";
 import { cacheHitRate } from "./dashboard-data";
 import { useUsageReport } from "./data";
 import { formatTokens, formatUsd } from "./format";
+import { useI18n } from "./i18n";
 import { AGENT_USAGE_ICON } from "./icons";
 import { percentText } from "./views/shared";
 
 export function UsageSidebarItem({ currentScreen, openScreen, theme }: PluginSidebarItemProps) {
+  useI18n();
   const query = useUsageReport("today");
   const totals = query.data?.totals;
   const tokens = totals ? totals.input + totals.output + totals.cacheRead + totals.cacheWrite : 0;
