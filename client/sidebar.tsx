@@ -1,21 +1,43 @@
 import type { PluginSidebarItemProps } from "@getpaseo/plugin/client";
 import { SidebarRow } from "@getpaseo/plugin/client/ui";
 import { Text } from "react-native";
+import { COST_COLOR, TOKEN_COLORS } from "./agents";
+import { cacheHitRate } from "./dashboard-data";
 import { useUsageReport } from "./data";
-import { formatTokens } from "./format";
+import { formatTokens, formatUsd } from "./format";
 import { AGENT_USAGE_ICON } from "./icons";
+import { percentText } from "./views/shared";
 
 export function UsageSidebarItem({ currentScreen, openScreen, theme }: PluginSidebarItemProps) {
   const query = useUsageReport("today");
   const totals = query.data?.totals;
   const tokens = totals ? totals.input + totals.output + totals.cacheRead + totals.cacheWrite : 0;
-  const trailing: string | null = tokens > 0 ? formatTokens(tokens) : null;
+  const hit = totals ? cacheHitRate(totals) : null;
+  const costUsd = totals?.costUsd ?? 0;
   return (
     <SidebarRow
       icon={{ svg: AGENT_USAGE_ICON }}
       label="Agent Usage"
       active={currentScreen?.screenId === "usage"}
-      trailing={trailing ? <Text style={{ fontSize: 11, color: theme.colors.foregroundMuted }}>{trailing}</Text> : undefined}
+      trailing={
+        tokens > 0 ? (
+          <Text numberOfLines={1} style={{ fontSize: 11, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] }}>
+            {formatTokens(tokens)}
+            {hit !== null ? (
+              <>
+                {" · "}
+                <Text style={{ color: TOKEN_COLORS.cacheRead }}>{percentText(hit, 1)}</Text>
+              </>
+            ) : null}
+            {costUsd > 0 ? (
+              <>
+                {" · "}
+                <Text style={{ color: COST_COLOR }}>{formatUsd(costUsd)}</Text>
+              </>
+            ) : null}
+          </Text>
+        ) : undefined
+      }
       onPress={() => openScreen({ screenId: "usage" })}
     />
   );
