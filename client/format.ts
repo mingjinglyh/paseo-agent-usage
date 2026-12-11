@@ -1,24 +1,29 @@
 import { getLocale, translateNow } from "./i18n";
 
-const ZH_TOKEN_UNITS: ReadonlyArray<{ threshold: number; suffix: string; digits: number }> = [
-  { threshold: 1e8, suffix: "亿", digits: 2 },
-  { threshold: 1e7, suffix: "千万", digits: 2 },
-  { threshold: 1e6, suffix: "百万", digits: 2 },
-  { threshold: 1e4, suffix: "万", digits: 1 },
+interface ChineseUnit {
+  threshold: number;
+  scale: number;
+  suffix: string;
+  digits: number;
+}
+
+const ZH_TOKEN_UNITS: readonly ChineseUnit[] = [
+  { threshold: 1e8, scale: 1e8, suffix: "亿", digits: 2 },
+  { threshold: 1e6, scale: 1e4, suffix: "万", digits: 0 },
+  { threshold: 1e4, scale: 1e4, suffix: "万", digits: 1 },
 ];
 
-const ZH_COUNT_UNITS: ReadonlyArray<{ threshold: number; suffix: string; digits: number }> = [
-  { threshold: 1e8, suffix: "亿", digits: 1 },
-  { threshold: 1e7, suffix: "千万", digits: 1 },
-  { threshold: 1e6, suffix: "百万", digits: 1 },
-  { threshold: 1e4, suffix: "万", digits: 1 },
+const ZH_COUNT_UNITS: readonly ChineseUnit[] = [
+  { threshold: 1e8, scale: 1e8, suffix: "亿", digits: 1 },
+  { threshold: 1e6, scale: 1e4, suffix: "万", digits: 0 },
+  { threshold: 1e4, scale: 1e4, suffix: "万", digits: 1 },
 ];
 
-function formatChineseNumber(value: number, units: ReadonlyArray<{ threshold: number; suffix: string; digits: number }>): string {
+function formatChineseNumber(value: number, units: readonly ChineseUnit[]): string {
   const abs = Math.abs(value);
   for (const unit of units) {
     if (abs >= unit.threshold) {
-      const text = (value / unit.threshold).toFixed(unit.digits).replace(/\.0+$/, "");
+      const text = (value / unit.scale).toFixed(unit.digits).replace(/\.0+$/, "");
       return `${text}${unit.suffix}`;
     }
   }
